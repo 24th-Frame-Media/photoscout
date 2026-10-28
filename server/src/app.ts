@@ -159,7 +159,7 @@ app.use('/api', (req, res, next) =>
 const writeLimit = limit(MINUTE, 90, 'changes');
 const upstreamLimit = limit(MINUTE, 60, 'lookups');
 app.use(
-  ['/api/geocode', '/api/route', '/api/planes', '/api/weather', '/api/marine', '/api/buildings', '/api/roads', '/api/cameras', '/api/candidates', '/api/plugins/media.24thframe.radio-garden'],
+  ['/api/geocode', '/api/route', '/api/planes', '/api/weather', '/api/marine', '/api/buildings', '/api/roads', '/api/roadworks', '/api/cameras', '/api/candidates', '/api/plugins/media.24thframe.radio-garden'],
   upstreamLimit
 );
 app.use(/^\/api\/(spots|places)\/[^/]+\/(nearby|commons|trains)$/, upstreamLimit);

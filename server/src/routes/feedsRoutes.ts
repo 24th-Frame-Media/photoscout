@@ -9,6 +9,7 @@ import { fetchAurora } from '../feeds/spaceWeather.js';
 import { fetchBuildings } from '../sources/osm.js';
 import { fetchRoadCell, parseCell } from '../sources/roads.js';
 import { fetchCameras } from '../feeds/cameras.js';
+import { fetchRoadworks } from '../feeds/roadworks.js';
 import { getCachedRail, requestTilesForUnsnapped, trackGraphFor } from '../sources/rail.js';
 import {
   buildPointPassesResponse, combinedFeedData, combinedRealtime, emptyFeedData, parsePointPassRequest, predictTrainPositions, tripCount, TRAIN_FEEDS,
@@ -180,6 +181,14 @@ export function feedsRouter(db: Db): express.Router {
     if (!parsed.ok) return res.status(400).json({ error: parsed.error });
     const key = tfnswKey(db);
     res.json(buildPointPassesResponse(Boolean(key), key ? combinedFeedData(db) : emptyFeedData(), parsed.point, parsed.hours, new Date()));
+  });
+
+  // --- NSW roadworks (TfNSW Live Traffic, public cached feed) -----------------
+
+  router.get('/api/roadworks', async (_req, res, next) => {
+    try {
+      res.json(await fetchRoadworks());
+    } catch (err) { next(err); }
   });
 
   // --- traffic cameras (TfNSW) ------------------------------------------------
