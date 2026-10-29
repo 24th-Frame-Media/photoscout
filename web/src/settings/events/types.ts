@@ -773,6 +773,8 @@ export interface AdminEvent {
   manualVetReason?: string;
   culled?: string | null;
   manual: boolean;
+  /** Joined by the duplicate check rather than the matcher or a person. */
+  mergedBy?: 'model';
   sources?: { source: string; url: string }[];
   members: EventMember[];
   note?: string;

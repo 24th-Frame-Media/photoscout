@@ -117,11 +117,12 @@ test('hybrid enrichment: decision model vets/classifies/scores and gates rejecte
   assert.match(result.message, /read 2, 1 gated/);
 
   // Decision model saw both listings; generative text model ONLY saw the accepted listing,
-  // and ONLY for the text-only fields (summary, name, priceText — not isEvent/category/photoScore).
+  // and ONLY for the text-only fields (not isEvent/category/photoScore). The date check
+  // (when) is a text job too and is switched on once by the jobs migration.
   assert.equal(decisionCalls.length, 2);
   assert.equal(textCalls.length, 1);
   assert.equal(textCalls[0].title, 'Bathurst Classic Cars & Coffee');
-  assert.deepEqual(textCalls[0].schemaKeys, ['name', 'priceText', 'summary']);
+  assert.deepEqual(textCalls[0].schemaKeys, ['end', 'name', 'priceText', 'start', 'status', 'statusSource', 'summary', 'whenSource', 'whenVerdict']);
 
   const good = db.prepare('SELECT * FROM events WHERE id = ?').get(goodId) as Record<string, unknown>;
   assert.equal(good.llm_vet_note, '');
