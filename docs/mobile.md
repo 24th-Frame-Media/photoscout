@@ -2,8 +2,8 @@
 
 PhotoScout provides native mobile companion apps for both **Android** and **iOS**. They wrap the PhotoScout web interface with native device hardware acceleration and capabilities:
 
-- **True background GPS tracking**: Fixes the web browser limitation documented in [convoy-mobile.md](convoy-mobile.md). An Android Foreground Service and iOS CoreLocation background entitlement maintain location updates during Convoy and Drive modes even when your screen is locked or you switch to other apps.
-- **Screen Wake Lock**: Prevents screen sleep while navigating or following a convoy.
+- **True background GPS tracking**: An Android Foreground Service and iOS CoreLocation background entitlement maintain location updates during Drive mode even when your screen is locked or you switch to other apps.
+- **Screen Wake Lock**: Prevents screen sleep while navigating.
 - **Camera & Photo upload**: Capture and upload photos directly to spots and places.
 - **File Downloads & Sharing**: Native download manager and share sheet for exported GPX, GeoJSON, and zip archives.
 - **Self-hosted Server Selector**: Connects to any PhotoScout instance (e.g. `https://scout.example.com` or local LAN `http://192.168.1.x:3003`), validates with `/api/version`, remembers your server, and allows switching instances anytime.
@@ -33,7 +33,7 @@ The Android app is distributed directly as an APK without going through the Goog
    - Tap **Connect**.
 4. **Permissions**:
    - When prompted, grant **Location** permission (*"While using the app"* or *"All the time"*).
-   - Grant **Notification** permission so the Convoy background service can display its persistent status notification while driving.
+   - Grant **Notification** permission so the background location service can display its persistent status notification while driving.
 
 ### Building Android Locally
 
@@ -136,6 +136,6 @@ interface PhotoScoutNative {
 ```
 
 The web app detects `window.PhotoScoutNative` automatically:
-- When joining a Convoy or enabling location sharing, `startBackgroundLocation()` is triggered.
-- When leaving or stopping sharing, `stopBackgroundLocation()` is called.
-- When on the `/drive` or `/convoy` page, the native wake lock is engaged to keep the display active.
+- When a drive starts, `startBackgroundLocation()` is triggered.
+- When it ends, `stopBackgroundLocation()` is called.
+- When on the `/drive` page, the native wake lock is engaged to keep the display active.

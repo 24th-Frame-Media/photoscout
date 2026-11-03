@@ -11,13 +11,11 @@ A map of photography spots, the events worth shooting, and when the light works 
 - **Plan shoot.** Pick a spot and a date range, tick what you're after (golden light, open shade, alignment, clear sky, trains…), and get ranked time windows. Drill into a day's light, shade and weather, preview the view from the spot, or find the exact dates the sun lines up with a bearing on a small interactive map.
 - **Live feeds.** Planes overhead (adsb.lol), NSW passenger trains and live traffic cameras (TfNSW, needs a key), a rail network layer with crowdsourced freight sightings, NSW RFS fire incidents, aurora (NOAA Kp), weather and rain radar, tides and swell, road quality from OpenStreetMap, Wikimedia Commons photos, and OpenStreetMap suggestions you can turn into spots.
 - **Events.** The events engine runs inside this server: it gathers upcoming events from the sources an admin switches on, places and culls them, and shows them on an Events page, a Calendar and a clustered map layer. Signed-in users keep their own shortlist, say they're going, invite each other and hide what they don't want, and can post their own meets and cruises (with a route to drive and a meeting point). Admins manage areas, sources, the crawler, AI models, notifications (Discord, Matrix) and busy-place density under Settings.
-- **Drive.** An in-car screen (`/drive`) with turn-by-turn directions to a searched, tapped or saved destination, or along a saved route. Heading-up map that follows you, speed, spoken prompts, rerouting, and the screen kept awake. Start or join a **convoy** (`/convoy`) to see each other live on the map. Install PhotoScout to your home screen from the browser's menu and it opens like an app.
+- **Drive.** An in-car screen (`/drive`) with turn-by-turn directions to a searched, tapped or saved destination, or along a saved route. Heading-up map that follows you, speed, spoken prompts, rerouting, and the screen kept awake. Install PhotoScout to your home screen from the browser's menu and it opens like an app.
 - **Community.** A feed of check-ins, rides, gear and events (everyone's, or only people you follow), a short-lived public chat room, and a Kit page for your bio, cars and bikes, and camera gear. Reports and suggested spots go to a moderation queue for admins and moderators.
-- **Convoy across the app.** An active convoy stays connected as you move between pages. Its map widget and Drive controls show connection state, members, unread chat and shared destinations. Convoy chat is private to members, keeps up to 50 messages for 30 minutes in server memory, and catches up after a reconnect. Large quick-update buttons, optional spoken messages and change announcements, device notifications, and a screen-awake setting are under Riding & audio. Navigation prompts take priority over chat audio. Mobile browsers can suspend location, audio and networking when the app is hidden or the screen locks; keep it visible while riding. Rooms and chat are lost on a server restart.
-- **Smooth member movement.** Convoy pins blend new GPS fixes and briefly predict motion, with estimates marked `~`. Prediction stops after three seconds or 90 metres. [Mobile behavior](docs/convoy-mobile.md) explains Android/iPhone installation, notifications and background tracking limits.
 - **Plugins.** Extra map layers, panels, Settings tabs, Drive alerts and background jobs that you install without changing the app. See [Plugins](#plugins).
 - **Import, export, share.** KML/KMZ, GPX, GeoJSON, CSV and Google Takeout in; GeoJSON, GPX or a zip with photos out. Share links, and syncing spots from other instances.
-- **Native mobile apps (Android & iOS).** Standalone native mobile apps with hardware-accelerated WebGL rendering, true background GPS tracking for Convoys and Drive navigation, screen wake-lock, camera/gallery uploads, and instance switching. Built automatically with GitHub Actions — Android APKs are distributed directly (no Play Store) and iOS IPAs are built for free sideloading via AltStore, SideStore, or Sideloadly ($0 cost, no Apple Developer Account needed). See [Mobile Apps](docs/mobile.md).
+- **Native mobile apps (Android & iOS).** Standalone native mobile apps with hardware-accelerated WebGL rendering, true background GPS tracking for Drive navigation, screen wake-lock, camera/gallery uploads, and instance switching. Built automatically with GitHub Actions — Android APKs are distributed directly (no Play Store) and iOS IPAs are built for free sideloading via AltStore, SideStore, or Sideloadly ($0 cost, no Apple Developer Account needed). See [Mobile Apps](docs/mobile.md).
 - **Accounts.** Sign in with Google or Discord; there are no passwords. The instance is private by default (everything needs a sign-in); an admin can allow public reads under Settings > Instance (or set `PUBLIC_READS`), and then anonymous visitors see public spots, places and routes, and the events. Signed-in contributors add and edit their own; moderators handle reports; admins manage everyone's, the users and the settings.
 
 ## Mobile Apps
@@ -27,7 +25,7 @@ Download standalone native apps for your phone directly from [**GitHub Releases*
 - 🤖 **Android**: [**PhotoScout-release.apk**](https://github.com/kapsikkum/photoscout/releases/latest/download/PhotoScout-release.apk) — Direct APK sideload, no Play Store required. Works on Android 8.0+.
 - 🍏 **iOS**: [**PhotoScout-unsigned.ipa**](https://github.com/kapsikkum/photoscout/releases/latest/download/PhotoScout-unsigned.ipa) — Sideload with [AltStore](https://altstore.io), [Sideloadly](https://sideloadly.io), or [SideStore](https://sidestore.io). 100% free with any standard Apple ID ($0 cost, no paid Apple Developer account needed).
 
-Features include persistent background GPS tracking for Convoys and Drive navigation (screen off / apps switched), screen wake lock, camera/gallery uploads, and custom instance connection. See the [Mobile Guide](docs/mobile.md) for step-by-step install instructions.
+Features include persistent background GPS tracking for Drive navigation (screen off / apps switched), screen wake lock, camera/gallery uploads, and custom instance connection. See the [Mobile Guide](docs/mobile.md) for step-by-step install instructions.
 
 ## Screenshots
 
@@ -112,7 +110,8 @@ The compose file mounts `./osrm` into the `osrm` container and sets `OSRM_URL=ht
 | `ADMIN_IDS` | — | Comma-separated `provider:id` accounts that are admins, e.g. `google:1234,discord:5678`. Takes effect on their next sign-in. |
 | `OAUTH_CLIENTS` | — | Apps allowed to connect to a user's account (see "Connected apps (OAuth)" in `docs/api.md`): a JSON array of `{ "clientId", "name", "redirectUris": [] }`, e.g. `[{"clientId":"convoyage","name":"Convoyage","redirectUris":["convoyage://oauth"]}]`. Public clients only (PKCE required). Redirect URIs match exactly; custom schemes are fine. Unset means no app can connect. |
 | `PUBLIC_READS` | — | Whether visitors who have not signed in may read the public map. Unset, the instance is private: everything but signing in needs a session. `1` or `true` allows public reads; any other value (`0`, `false`) keeps it private. Wins over the Settings > Instance switch. |
-| `TRUST_PROXY` | — | Behind a reverse proxy: hops to trust `X-Forwarded-For` from. The proxy must also pass WebSocket upgrades on `/ws` (convoys and live chat); without it chat falls back to polling and convoys do not connect. |
+| `CONVOYAGE_URL` | — | Base URL of the Convoyage app (e.g. `https://convoyage.example`). When set, an event with a cruise shows an "Open in Convoyage" link to `<CONVOYAGE_URL>/cruise/<eventId>`; unset hides the link. Exposed to the web app through `GET /api/settings`. |
+| `TRUST_PROXY` | — | Behind a reverse proxy: hops to trust `X-Forwarded-For` from. The proxy must also pass WebSocket upgrades on `/ws` (live chat); without it chat falls back to polling. |
 | `DATA_DIR` | `data/` in the repo (`/app/data` in the image) | Where the database and photos are kept. |
 | `TFNSW_API_KEY` | — | TfNSW Open Data key, for passenger trains and live traffic cameras. Can also be set under Settings > Trains; the environment wins. |
 | `EVENT_SCOUT_DATA` | `<DATA_DIR>/events` | Where the events engine keeps its own database and flyers. (The name is left over from when it was a separate service.) |
@@ -140,7 +139,7 @@ server/   Express API, SQLite (node:sqlite), feeds and background tasks
   src/tasks/    scheduled background jobs (remote sync, feed imports)
 web/      React 19 + Vite + MapLibre
   src/map/      layers, sun/moon maths, shadow workers, geometry helpers
-  src/pages/    Map, Events, Calendar, Plan shoot, Drive, Convoy, Feed, Chat, Kit, Settings, Import/Export
+  src/pages/    Map, Events, Calendar, Plan shoot, Drive, Feed, Chat, Kit, Settings, Import/Export
   src/plugins/  loads each plugin's web half into the map, panels and Settings
 packages/
   plugin-sdk/   the contract plugins are written against (server and web)
@@ -159,7 +158,7 @@ docs/     API reference, plugin guide (docs/plugins) and research notes
 - **Service code.** The density implementation lives in `services/density`; the server supplies its existing events database, settings, network guards and scheduler. The crawler source and Dockerfile live in `services/crawler`; local development keeps using `crawler/data` for existing crawler state, and containers use `CRAWLER_DATA`.
 - **Plugins.** The server mounts a plugin's routes under `/api/plugins/<id>/`, and they need a session unless the plugin's `plugin.json` declares them `public` and public reads are on. Plugins are installed to the data directory; the web half is a bundle the map loads at runtime.
 - **Service activity.** The bottom-right Activity button opens a timestamped activity history on the map and in Settings. It includes feed updates, queued scans and failures, with an Issues only filter. Admins can also see crawler and venue density progress while the log is open. The history stays in the current browser session and is limited to 80 entries.
-- **Convoys and chat.** Convoy rooms (up to 30 people) and the chat room live in server memory over a WebSocket. A position is held only as a member's latest and dropped when they leave; chat lines expire after 30 minutes.
+- **Chat.** The chat room's live delivery runs over a WebSocket; chat lines expire after 30 minutes. Group drives (cruises) are run in the separate Convoyage app: an event with a cruise links to it when `CONVOYAGE_URL` is set.
 - **Remotes and shares.** A share link is a token that returns a GeoJSON bundle. Another instance adds it as a remote and syncs daily. Remote URLs are SSRF-guarded.
 - **Trains.** Passenger trains come from TfNSW timetables plus realtime positions. Freight has no public feed ([why](docs/freight-schedule-research.md)), so it's built from logged sightings snapped to the rail network.
 
@@ -170,7 +169,6 @@ Full endpoint list: [docs/api.md](docs/api.md).
 - Plane paths are projected 15 minutes by dead reckoning, so turning aircraft drift off.
 - Freight prediction stops where a mapped stretch of track ends. It doesn't route across junctions.
 - The sun-bearing wedges are approximate near the polar circles.
-- Convoy rooms are in memory in one process, so they don't survive a restart or span several instances.
 
 ## Contributing
 

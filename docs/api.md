@@ -31,7 +31,7 @@ Every other method than `GET` and `HEAD` needs a session, and one from another s
 | PATCH | `/api/auth/me` | Change your own handle (`{ username }`, 3 to 24 letters, digits or underscores). |
 | GET | `/api/users` | Admin: list users. |
 | PATCH/DELETE | `/api/users/:id` | Admin: change `role` or `banned`, or remove a user. Not your own account. |
-| GET/PUT | `/api/settings` | Home area, extra areas, remotes policy, feed URLs. PUT is admin-only; members and visitors get the cut-down read. |
+| GET/PUT | `/api/settings` | Home area, extra areas, remotes policy, feed URLs. PUT is admin-only; members and visitors get the cut-down read. Both reads include `convoyageUrl` (from `CONVOYAGE_URL`). |
 | GET/PUT | `/api/settings/access` | Admin only. `{ publicReads, source }`: whether visitors may read the public map (`source` is `env` when `PUBLIC_READS` is set, `stored` for an admin's choice, `default` for the private default). PUT `{ publicReads: boolean }`; 400 for anything else, 409 while `PUBLIC_READS` is set. |
 | GET | `/api/geocode?q=` | Nominatim search, cached. |
 | GET | `/api/route?coords=lng,lat;lng,lat&steps=1` | Sign-in required. A driving route from OSRM (`OSRM_URL`), passed through as OSRM's JSON with GeoJSON geometry; `steps=1` adds the turn-by-turn steps. Two to 25 points; cached five minutes. 502 if the routing service is down. |
@@ -176,19 +176,15 @@ Bodies are plain text; the server never stores or returns markup.
 | GET | `/api/reports` | Staff: open reports oldest first, then recently settled, each with a text snapshot and the author. |
 | POST | `/api/reports/:id/resolve` | Staff: `{ action: dismiss\|hide }`. `hide` hides a post, comment or community event (hidden events 404 for everyone but the organiser and staff) and deletes a chat line; for a profile, ride or spot it only settles the report. |
 
-### Convoy and the live socket
+### The live socket
 
-One WebSocket, `GET /ws`, carries the convoy rooms and pushes new chat lines. Without it the chat page polls `GET /api/chat` every 5 seconds, as before. A reverse proxy has to pass `Upgrade` through for `/ws` (Vite's dev proxy does with `ws: true`).
+One WebSocket, `GET /ws`, pushes new chat lines. Without it the chat page polls `GET /api/chat` every 5 seconds, as before. A reverse proxy has to pass `Upgrade` through for `/ws` (Vite's dev proxy does with `ws: true`).
 
-- **Opening it.** The session cookie is required (no cookie, an expired or suspended session: 401) and `Origin`, when sent, has to be `PUBLIC_URL` (otherwise 403; this is what stops another site's page opening a socket with your cookie). At most 5 sockets per account. The first frame is `{ t: 'hello', me, rooms }`.
-- **Ending it.** Signing out closes that session's sockets, suspending or deleting an account closes all of theirs and takes them out of every convoy, all with close code 4401. Expiry is checked before each action and at the server heartbeat (30 s). The browser sends `{t:'ping'}` every 20 seconds and expects `{t:'pong'}` within 10 seconds; a missing hello also times out after 10 seconds. It reconnects with backoff, or immediately when connectivity/visibility returns. App-level ownership keeps the socket and enabled location sharing alive across page changes; it does not prevent a mobile OS suspending a hidden or locked app.
+- **Opening it.** The session cookie is required (no cookie, an expired or suspended session: 401) and `Origin`, when sent, has to be `PUBLIC_URL` (otherwise 403; this is what stops another site's page opening a socket with your cookie). At most 5 sockets per account. The first frame is `{ t: 'hello', me }`.
+- **Ending it.** Signing out closes that session's sockets, suspending or deleting an account closes all of theirs, all with close code 4401. Expiry is checked before each action and at the server heartbeat (30 s). The browser sends `{t:'ping'}` every 20 seconds and expects `{t:'pong'}` within 10 seconds; a missing hello also times out after 10 seconds. It reconnects with backoff, or immediately when connectivity/visibility returns.
 - **Limits.** Messages are text JSON of at most 4 KB, each checked field by field. Ten messages in a burst, then five a second; the rest are dropped, and a socket that keeps flooding (50 refusals in 10 s) is closed with 1008.
-- **Messages to send.** `{t:'convoy.create',name,automaticRegroup?:{enabled,separationM}}` (1,000–20,000 metres; disabled by default), `{t:'convoy.join',code}`, `{t:'convoy.cruise',eventId}`, `{t:'convoy.leave',room}`, `{t:'convoy.dest',room,destination:{lat,lng,label}|null}` (leader only), `{t:'convoy.route',room,route:{name,stops:[lng,lat][]}|null}` (leader only, 2–25 stops), `{t:'convoy.rest',room,action:'find'|'continue'}` (any member may find; leader continues), `{t:'convoy.lead',room,to}` (leader only), `{t:'convoy.remove',room,id}` (leader only), `{t:'convoy.message',room,text,clientId}`, `{t:'pos',lat,lng,heading,speed}`, `{t:'pos.stop'}`, `{t:'chat.sub'}`, `{t:'chat.unsub'}`, `{t:'ping'}`.
-- **Messages received.** `room` (a whole room, sent on membership or navigation changes), `pos` (one member's position, never echoed to its sender), `left`, `error`, `convoy.message`, `pong`, `chat`, `chat.gone`, `chat.refresh`. Rooms include `route`, `resting`, `automaticRegroup` and a `messages` history.
-- **Convoy chat.** Only current members may send or receive. Text is 1–500 characters after trimming; `clientId` is required text of at most 64 characters. The server supplies `id`, `userId`, `username` and `ts`. `{t:'convoy.message',room,message:{id,clientId,userId,username,text,ts}}` is echoed to the sender as acknowledgement and sent only to members. Retrying the same `clientId` for the same sender returns the original message while retained. At most one new message per member every two seconds; the last 50 messages are retained in room memory for up to 30 minutes and included in `hello`/`room` for reconnects. Leaving, removal and session expiry revoke access; there is no public chat subscription for this history. No chat or position data is persisted by the convoy.
-- **Rest stops.** Searches cover the remaining route at intervals of at most 5 km, up to 100 km ahead, and rank forward distance as well as facility type and detour. A room-wide 30-second cooldown bounds requests. Navigation or leadership changes invalidate an outstanding lookup; continuing restores the previous destination even after clearing the shared route.
-- **Rooms.** Held in memory only, in one process. An invite code is 8 characters from a 31-letter alphabet with no lookalikes; ten wrong guesses in ten minutes block that account's next tries. A room holds 30 members, a person can be in 3 rooms, positions are accepted at most about once a second per member and are stamped by the server. Positions are relayed from memory to memory: never written to the database, never logged, and cleared when a member leaves, stops sharing or disconnects. A member who drops off stays on the list (greyed, with a last-seen time) for 30 minutes; a room nobody is connected to is deleted after 30 minutes.
-- **Cruise rooms.** `convoy.cruise` starts (the organiser) or joins (anyone who has said they are going) the single room of an event that has a cruise. It opens with the meeting point as its destination.
+- **Messages to send.** `{t:'chat.sub'}`, `{t:'chat.unsub'}`, `{t:'ping'}`.
+- **Messages received.** `hello`, `error`, `pong`, `chat.ready`, `chat`, `chat.gone`, `chat.refresh`.
 
 ### Cruises
 
@@ -196,6 +192,7 @@ A community event can carry a cruise: `cruise: { routeId | vertices, name?, type
 
 - **The line is a copy.** `routeId` has to be a route the organiser can read (their own, or a public one); anything else is "No such route", private or missing alike. The route's line, name and type are copied onto the event and nothing else (not its notes, access remarks, staging point or id), so the cruise stays visible to everyone who can see the event even if the saved route is private, and does not follow later edits to it.
 - `GET /api/community-events/:id` returns the cruise with `route.vertices`; the list leaves the line out.
+- **Driving it.** The cruise is event data only. Group driving happens in the separate Convoyage app: when the operator sets `CONVOYAGE_URL`, the web app links an event with a cruise to `<CONVOYAGE_URL>/cruise/<eventId>`. `GET /api/settings` carries `convoyageUrl` (`''` when unset, no trailing slash) for members and admins alike.
 
 ### Suggested spots
 
