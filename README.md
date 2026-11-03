@@ -110,6 +110,7 @@ The compose file mounts `./osrm` into the `osrm` container and sets `OSRM_URL=ht
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — | Turns on "Continue with Google". Can also be set under Settings > Sign-in; the environment wins. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | — | Turns on "Continue with Discord". Same. |
 | `ADMIN_IDS` | — | Comma-separated `provider:id` accounts that are admins, e.g. `google:1234,discord:5678`. Takes effect on their next sign-in. |
+| `OAUTH_CLIENTS` | — | Apps allowed to connect to a user's account (see "Connected apps (OAuth)" in `docs/api.md`): a JSON array of `{ "clientId", "name", "redirectUris": [] }`, e.g. `[{"clientId":"convoyage","name":"Convoyage","redirectUris":["convoyage://oauth"]}]`. Public clients only (PKCE required). Redirect URIs match exactly; custom schemes are fine. Unset means no app can connect. |
 | `PUBLIC_READS` | — | Whether visitors who have not signed in may read the public map. Unset, the instance is private: everything but signing in needs a session. `1` or `true` allows public reads; any other value (`0`, `false`) keeps it private. Wins over the Settings > Instance switch. |
 | `TRUST_PROXY` | — | Behind a reverse proxy: hops to trust `X-Forwarded-For` from. The proxy must also pass WebSocket upgrades on `/ws` (convoys and live chat); without it chat falls back to polling and convoys do not connect. |
 | `DATA_DIR` | `data/` in the repo (`/app/data` in the image) | Where the database and photos are kept. |

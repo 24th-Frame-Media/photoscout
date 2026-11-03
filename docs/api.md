@@ -18,7 +18,7 @@ Public reads, open to a visitor only when public reads are on: `GET` on `/api/pl
 
 Waze reports are no longer core routes: the Waze plugin serves them under `/api/plugins/<id>/`, and a plugin's routes are public only where its `plugin.json` declares them `public`.
 
-Every other method than `GET` and `HEAD` needs a session, and one from another site's `Origin` is refused. Admin routes answer 403 to anyone else. Which accounts are admins is `ADMIN_IDS`; everyone else is a contributor, who edits only their own rows. An admin can make a user a moderator: staff (admins and moderators) can read the reports queue, hide content, delete other people's posts, comments and chat lines, and suspend contributors, and nothing else an admin can do.
+Every other method than `GET` and `HEAD` needs a session, and one from another site's `Origin` is refused. (Connected apps with a bearer token are the one exception to the session; see "Connected apps (OAuth)".) Admin routes answer 403 to anyone else. Which accounts are admins is `ADMIN_IDS`; everyone else is a contributor, who edits only their own rows. An admin can make a user a moderator: staff (admins and moderators) can read the reports queue, hide content, delete other people's posts, comments and chat lines, and suspend contributors, and nothing else an admin can do.
 
 ## Core
 
@@ -56,6 +56,32 @@ Every other method than `GET` and `HEAD` needs a session, and one from another s
 | POST | `/api/tasks/:name/run` | Admin: run a task now. |
 
 Remotes are SSRF-guarded: http(s) only, private/loopback/link-local addresses blocked unless `allowPrivateRemotes` is set (for LAN setups).
+
+## Connected apps (OAuth)
+
+A separate app (such as Convoyage on a phone) can act for a signed-in user with scoped, revocable tokens: OAuth 2 authorization code with PKCE. Apps are registered by the operator in `OAUTH_CLIENTS` (JSON array of `{ clientId, name, redirectUris[] }`); there is no admin page. All are public clients: no secret, PKCE `S256` required, `redirect_uri` must match a registered one exactly (custom schemes such as `convoyage://oauth` are fine).
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/oauth/authorize` | `response_type=code`, `client_id`, `redirect_uri`, `scope` (space separated), `state`, `code_challenge`, `code_challenge_method=S256`. Needs a PhotoScout session: without one the browser is sent to `/login` and brought back here after signing in. Shows a consent page (app name, scopes in plain words, Allow or Deny). An unknown `client_id` or unregistered `redirect_uri` gets an error page and no redirect; any other fault redirects to the app with `error` and `state`. |
+| POST | `/oauth/authorize` | The consent page's form. CSRF-protected (this site's `Origin` plus a random value in a cookie and a hidden field). Allow redirects (303) to `redirect_uri` with `code` and `state`, Deny with `error=access_denied`. A code is single use, lives 60 seconds and is stored hashed. |
+| POST | `/oauth/token` | Form-encoded (or JSON). `grant_type=authorization_code` with `client_id`, `code`, `redirect_uri`, `code_verifier`; or `grant_type=refresh_token` with `client_id`, `refresh_token`. Returns `{ access_token, token_type: "Bearer", expires_in: 3600, refresh_token, scope }`. Refresh tokens last 90 days and rotate on every use; presenting an already-used one ends the connection. Spending a code twice also ends the connection it made. Errors are `{ error, error_description }` with `invalid_request`, `invalid_client` (401), `invalid_grant`, `unsupported_grant_type` or `invalid_scope`. |
+| POST | `/oauth/revoke` | RFC 7009. `client_id` and `token` (access or refresh); ends that connection. Always 200 for a registered app. |
+| GET | `/api/connected-apps` | Your connections: `[{ id, clientId, name, scopes, createdAt, lastUsedAt }]`. Session only. |
+| DELETE | `/api/connected-apps/:id` | Disconnect one of your apps now. Session only. |
+
+`/oauth/token` and `/oauth/authorize` are rate limited by address (30 a minute). Only SHA-256 hashes of codes and tokens are stored. Signing out does not disconnect apps; suspending or deleting the account does, and reinstating does not bring them back. Connecting an app again replaces its earlier connection.
+
+**Using a token.** Send `Authorization: Bearer <access_token>`. The request acts as that user, with the same visibility rules, rate limits (shared with the user's own) and suspension checks, and the cookie is ignored. A bad, expired or revoked token is 401; a token on a route it has no scope for, or on any route not listed below, is 403. A bearer request is exempt from the `Origin` check, which exists to stop a browser attaching the session cookie to another site's request; a token is never attached by a browser.
+
+| Scope | Plain words | Routes |
+|---|---|---|
+| `events:read` | See events, and who is going | `GET /api/events`, `/api/events/:group`, `/api/events/:group/rsvp`, `/api/community-events`, `/api/community-events/:id`, `/api/community-events/:id/rsvp` |
+| `events:rsvp` | Say you are going or interested, and star or hide events | `PUT /api/events/:group/state`, `PUT /api/events/:group/rsvp`, `PUT` and `DELETE /api/community-events/:id/rsvp` |
+| `spots:read` | See spots and their photos | `GET /api/spots`, `/api/spots/:id`, `/api/spots/:id/photos`, `/api/photos/:id/file`, `/api/photos/:id/thumb` |
+| `checkins:write` | Check in at spots and events | `POST /api/checkins` |
+| `feed:write` | Read the feed, and comment and vote on posts | `GET /api/feed`, `GET` and `POST /api/posts/:id/comments`, `PUT` and `DELETE /api/posts/:id/vote` |
+| `routes:read` | See routes | `GET /api/routes`, `/api/routes/:id` |
 
 ## Live feeds and ingestion
 
