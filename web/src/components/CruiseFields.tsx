@@ -110,7 +110,7 @@ export default function CruiseFields({ draft, onChange, routes }: { draft: Cruis
           )}
           <label>Meeting point note <input value={draft.meetNote} maxLength={200} placeholder="Servo car park, full tank please" onChange={(e) => onChange({ meetNote: e.target.value })} /></label>
           <label>Roll out at <input type="datetime-local" value={draft.rollOut} onChange={(e) => onChange({ rollOut: e.target.value })} /></label>
-          <p className="hint">The roll-out time has to fall while the event is on. Once it is saved, people who say they are going can start the convoy from the event.</p>
+          <p className="hint">The roll-out time has to fall while the event is on. Once it is saved, the route and meeting point show on the event.</p>
         </div>
       )}
     </>

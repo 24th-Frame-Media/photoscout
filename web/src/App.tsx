@@ -19,10 +19,7 @@ import CommunityEventForm from './pages/CommunityEventForm.js';
 import Feed from './pages/Feed.js';
 import Chat from './pages/Chat.js';
 import Drive from './pages/Drive.js';
-import DriveConvoy from './convoy/DriveConvoy.js';
 import Moderation from './pages/Moderation.js';
-import Convoy from './pages/Convoy.js';
-import ConvoySession, { ConvoyNav } from './convoy/ConvoySession.js';
 
 /** What everybody comes for sits in the bar; what is yours, or is a tool, sits under your name. */
 const NAV = [['/', 'Map'], ['/events', 'Events'], ['/feed', 'Feed'], ['/chat', 'Chat']] as const;
@@ -105,9 +102,6 @@ export default function App() {
             <Link key={path} to={path} className={active(path) ? 'active' : ''}>{label}</Link>
           ))}
           {user && (
-            <ConvoyNav key={`convoy-nav-${user.id}`} />
-          )}
-          {user && (
             <div className="account">
               <button type="button" className={`account__button${MORE.some(([p]) => active(p)) || active('/u/') || active('/moderation') ? ' active' : ''}`}
                 aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => setAccountOpen(!accountOpen)}>{user.username} ▾</button>
@@ -126,7 +120,6 @@ export default function App() {
       </div>
       {accountOpen && <div className="account__scrim" onClick={() => setAccountOpen(false)} />}
       {menuOpen && <div className="topbar__scrim" onClick={() => setMenuOpen(false)} />}
-      {user && <ConvoySession key={user.id} />}
       <Routes>
         <Route path="/places/:id" element={<PlacePage />} />
         <Route path="/events" element={<Events user={user} />} />
@@ -134,10 +127,9 @@ export default function App() {
         <Route path="/events/new" element={<CommunityEventForm user={user} />} />
         <Route path="/events/:id/edit" element={<CommunityEventForm user={user} />} />
         <Route path="/events/:group" element={<Events user={user} />} />
-        <Route path="/drive" element={<Drive user={user}><DriveConvoy /></Drive>} />
+        <Route path="/drive" element={<Drive user={user} />} />
         <Route path="/feed" element={<Feed user={user} />} />
         <Route path="/chat" element={<Chat user={user} />} />
-        <Route path="/convoy" element={<Convoy user={user} />} />
         <Route path="/moderation" element={<Moderation user={user} />} />
         <Route path="/calendar" element={<Calendar user={user} />} />
         <Route path="/u/:username" element={<Profile user={user} />} />

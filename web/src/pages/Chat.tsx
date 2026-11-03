@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, type ChatMessage, type User } from '../api.js';
 import { ago } from '../ago.js';
 import ReportButton from '../components/ReportButton.js';
-import { useChatStream } from '../convoy/useChatStream.js';
+import { useChatStream } from '../realtime/useChatStream.js';
 
 /** The newest hundred lines the server will give, which is also the most it shows. */
 const KEEP = 100;

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, type Cruise, type EventItem, type User } from '../api.js';
 import { decodeEntities, findLinks, findSocials, formatWhen, hostOf, localZone, mapLink, safeHref, timingOf, type Geo } from '../events.js';
 import { haversineKm } from '../map/geo.js';
+import { convoyageCruiseLink, convoyageUrl } from '../convoyage.js';
 import type { OnRsvp } from '../useEvents.js';
 import { MarkButtons, type OnMark } from './EventCard.js';
 import CruiseMap from './CruiseMap.js';
@@ -39,6 +40,15 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
     api.communityEvent(ev.communityId).then((c) => { if (!stop) setCruise(c.cruise); }).catch(() => {});
     return () => { stop = true; };
   }, [ev.communityId, ev.cruise?.rollOut]);
+  // The cruise is driven in Convoyage; the link is only there when the server knows where that is.
+  const [convoyageBase, setConvoyageBase] = useState('');
+  useEffect(() => {
+    if (!ev.cruise) return;
+    let stop = false;
+    void convoyageUrl().then((u) => { if (!stop) setConvoyageBase(u); });
+    return () => { stop = true; };
+  }, [ev.cruise]);
+  const convoyageLink = ev.communityId ? convoyageCruiseLink(convoyageBase, ev.communityId) : null;
   // A different event reusing this instance starts with the invite panel shut.
   useEffect(() => setInviting(false), [ev.group]);
 
@@ -55,8 +65,6 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
   const links = findLinks(ev);
   const listing = safeHref(ev.url);
   const canEdit = ev.community && user && (user.id === ev.ownerId || user.role === 'admin');
-  const isOrganiser = Boolean(ev.community && user && user.id === ev.ownerId);
-  const going = ev.myRsvp === 'going' || Boolean(ev.community && ev.isGoing);
   const hasImage = Boolean(ev.imageUrl);
 
   return (
@@ -130,10 +138,9 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
               {cruise?.route.vertices
                 ? <CruiseMap line={cruise.route.vertices} type={cruise.route.type} meet={cruise.meet} fitKey={ev.communityId} />
                 : <p className="hint">Loading the route…</p>}
-              {user && (isOrganiser || going) && (
-                <Link className="button primary" to={`/convoy?cruise=${encodeURIComponent(ev.communityId!)}`}>{isOrganiser ? 'Start convoy' : 'Join convoy'}</Link>
+              {convoyageLink && (
+                <a className="button primary" href={convoyageLink} target="_blank" rel="noopener noreferrer">Open in Convoyage</a>
               )}
-              {user && !isOrganiser && !going && <p className="hint">Say you are going to join the convoy.</p>}
             </section>
           )}
 

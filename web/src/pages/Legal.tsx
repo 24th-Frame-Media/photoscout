@@ -39,10 +39,8 @@ function Privacy() {
 
       <h2>Your location</h2>
       <p>
-        The map, Drive and Convoy use your device's location only after your browser asks you and you agree. On the map
-        and in Drive it stays on your device, apart from the start and end of a route you ask directions for. In a
-        convoy, your live position is sent to the server and shown to the other people in that convoy while you're in
-        it. It's held in memory only, never written to disk, and gone when the convoy ends or the server restarts.
+        The map and Drive use your device's location only after your browser asks you and you agree. It stays on your
+        device, apart from the start and end of a route you ask directions for.
       </p>
 
       <h2>Who else sees it</h2>
@@ -116,8 +114,8 @@ function Terms() {
       <p>
         Spots, access notes, routes, directions and event details come from other users and public sources and may be
         wrong or out of date. Check access and permissions yourself and obey the law, signs and landowners. Directions
-        and Drive are a guide only: watch the road, follow road rules, and don't handle your phone while driving. In a
-        convoy, each driver is responsible for their own driving.
+        and Drive are a guide only: watch the road, follow road rules, and don't handle your phone while driving. On a
+        group drive, each driver is responsible for their own driving.
       </p>
 
       <h2>The service</h2>

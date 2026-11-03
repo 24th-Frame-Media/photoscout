@@ -8,19 +8,6 @@ const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon
 // Built scripts and styles have a new name each build, so old ones pile up; keep the newest.
 const MAX_ASSETS = 80;
 
-// A notification may outlive its page; reopen only this site's convoy screen.
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  event.waitUntil((async () => {
-    const requested = new URL(event.notification.data?.url || '/convoy', self.location.origin);
-    const url = requested.origin === self.location.origin && requested.pathname === '/convoy' ? requested.href : new URL('/convoy', self.location.origin).href;
-    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const existing = windows.find((client) => new URL(client.url).origin === self.location.origin);
-    if (existing) { await existing.navigate(url); await existing.focus(); }
-    else await self.clients.openWindow(url);
-  })());
-});
-
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);

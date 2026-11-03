@@ -123,6 +123,8 @@ export interface Settings {
   /** Never the key itself — only whether one is set, and whether the environment pins it. */
   tfnswApiKeySet: boolean;
   tfnswApiKeyFromEnv: boolean;
+  /** Where the Convoyage app lives (server CONVOYAGE_URL), or '' when it is not set. */
+  convoyageUrl?: string;
   /** The events service's token: write-only, like the TfNSW key. */
   corsOrigins: string[];
 }

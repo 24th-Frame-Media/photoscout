@@ -1,8 +1,24 @@
-import type { ClientMessage, ServerMessage } from './types.js';
+import type { ChatMessage } from '../api.js';
+
+/** What the server sends on the socket. */
+export type ServerMessage =
+  | { t: 'pong' }
+  | { t: 'hello'; me: string }
+  | { t: 'error'; error: string; in?: string }
+  | { t: 'chat.ready' }
+  | { t: 'chat'; message: ChatMessage }
+  | { t: 'chat.gone'; id: string }
+  | { t: 'chat.refresh' };
+
+/** What this page may send (server/src/wsMessages.ts). */
+export type ClientMessage =
+  | { t: 'ping' }
+  | { t: 'chat.sub' }
+  | { t: 'chat.unsub' };
 
 /**
  * The browser's one WebSocket to the server, shared by whatever on the page
- * wants it (the convoy, the chat). It opens when the first user asks for it
+ * wants it (the chat). It opens when the first user asks for it
  * and closes a moment after the last lets go, and in between it reconnects
  * with a growing, jittered wait, so a server restart or a tunnel does not
  * get every phone back in the same second.

@@ -311,7 +311,6 @@ function DriveScreen({ children }: { children?: ReactNode }) {
       fix,
       hasTarget: target !== null,
       goTo: (lat, lng, name) => void choose({ kind: 'point', lat, lng, name }),
-      goRoute: (stops, name) => void choose({ kind: 'saved', id: 'convoy-route', name, stops }),
     }}>
       <div className="drive" data-phase={phase} ref={root}>
         <div className="drive__map" ref={mapEl} />

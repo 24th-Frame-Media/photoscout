@@ -90,7 +90,7 @@ export default function Events({ user }: { user: User | null }) {
   const [search] = useSearchParams();
   const key = openKeyOf(params);
   const openEvent = key ? find(key.group) : undefined;
-  // `?open=<community id>` is how the feed and a convoy link to an event: send it to the event's own address.
+  // `?open=<community id>` is how the feed links to an event: send it to the event's own address.
   const legacy = search.get('open');
   useEffect(() => {
     if (legacy) navigate(`/events/c/${encodeURIComponent(legacy)}`, { replace: true });
