@@ -237,6 +237,39 @@ CREATE TABLE IF NOT EXISTS calendar_tokens (
   created_at TEXT NOT NULL
 );
 
+-- "Connect an app" (see connect.ts): a person's grant to a registered app, the
+-- one-time codes that start one and the tokens it holds. Every secret is kept
+-- as its SHA-256 only, so a copy of these tables acts as nobody.
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_grants_user ON oauth_grants(user_id);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  redirect_uri TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  -- Set when the code is spent; a second use of it then ends that grant.
+  grant_id TEXT
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  grant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  -- A refresh token is spent when it is exchanged; seeing it again ends the grant.
+  used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_tokens_grant ON oauth_tokens(grant_id);
+
 CREATE TABLE IF NOT EXISTS places (
   id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Db } from './db.js';
+import { revokeUserGrants } from './connect.js';
 import { deleteImages } from './photos.js';
 import { Role, SessionUser, SESSION_DAYS, handleFrom, isAdminAccount } from './auth.js';
 
@@ -99,6 +100,7 @@ export function setUserBanned(db: Db, id: string, banned: boolean): void {
   if (banned) {
     deleteUserSessions(db, id);
     db.handle.prepare('DELETE FROM calendar_tokens WHERE user_id = ?').run(id);
+    revokeUserGrants(db, id);
   }
 }
 
@@ -106,6 +108,7 @@ export function setUserBanned(db: Db, id: string, banned: boolean): void {
 export function deleteUser(db: Db, id: string): void {
   deleteUserSessions(db, id);
   db.handle.prepare('DELETE FROM calendar_tokens WHERE user_id = ?').run(id);
+  revokeUserGrants(db, id);
   db.handle.prepare('DELETE FROM spot_suggestions WHERE user_id = ? AND resolved_at IS NULL').run(id);
   const photos = db.handle.prepare('SELECT file, thumb FROM ride_photos WHERE owner_id = ?').all(id) as { file: string; thumb: string }[];
   deleteImages(photos.flatMap((p) => [p.file, p.thumb]));
