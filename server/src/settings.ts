@@ -86,7 +86,7 @@ export function convoyageUrl(): string {
 }
 
 /** What GET /api/settings returns: everything except the key itself. */
-export type PublicSettings = Omit<Settings, 'tfnswApiKey'> & { tfnswApiKeySet: boolean; tfnswApiKeyFromEnv: boolean };
+export type PublicSettings = Omit<Settings, 'tfnswApiKey'> & { tfnswApiKeySet: boolean; tfnswApiKeyFromEnv: boolean; convoyageUrl: string };
 
 export function publicSettings(settings: Settings): PublicSettings {
   const { tfnswApiKey, ...rest } = settings;
