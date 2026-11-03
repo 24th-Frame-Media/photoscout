@@ -62,11 +62,14 @@ import { cruiseJson, readCruise, resolveCruise } from './cruise.js';
 import { mountPlugins } from './plugins/routes.js';
 import { pluginRuntime } from './plugins/host.js';
 import crypto from 'node:crypto';
+import { RETURN_COOKIE, bearerAuth, connectRouters, safeReturn } from './connectRoutes.js';
 
 declare global {
   namespace Express {
     interface Request {
       user: SessionUser | null;
+      /** True when `user` came from a connected app's bearer token rather than the session cookie. */
+      bearer?: boolean;
     }
   }
 }
@@ -142,12 +145,22 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+// A connected app's bearer token, if the request carries one (see connectRoutes.ts). It answers 401/403 itself
+// when the token is bad or the route is not one apps may use; otherwise the user is the token's, not the cookie's.
+app.use('/api', bearerAuth(db));
+
 app.use('/api', (req, _res, next) => {
-  req.user = sessionUser(db, readCookie(req.headers.cookie, SESSION_COOKIE));
+  if (!req.bearer) req.user = sessionUser(db, readCookie(req.headers.cookie, SESSION_COOKIE));
   next();
 });
 
 app.use('/api', (req, res, next) => {
+  // The Origin check is a CSRF defence: a browser attaches the session cookie to a request a hostile page
+  // makes, so a foreign Origin on a cookie write is refused. A bearer request is exempt because nothing about
+  // it is ambient: the token is sent only by code that holds it, a browser never adds it by itself, and a
+  // request carrying it ignores the cookie altogether (req.user is the token's), so a forged cross-site
+  // request has no credential to ride on. The bearer routes are also the only ones it can reach.
+  if (req.bearer) return next();
   if (originAllowed(req.method, req.headers.origin, publicUrl())) return next();
   res.status(403).json({ error: 'Cross-site request refused' });
 });
@@ -177,6 +190,10 @@ app.use('/api', limit(MINUTE, 600, 'requests'));
 // Sign-in round trips, by address: nobody has an account yet at this point.
 // Not the status check, which every page load makes.
 app.use(/^\/api\/auth\/[^/]+\/(start|callback)$/, limit(10 * MINUTE, 40, 'sign-in attempts'));
+// Connecting an app: both are open to a visitor, so by address; the token endpoint is where a code or refresh token could be guessed at.
+const oauthLimits = { authorize: limit(MINUTE, 30, 'connection requests'), token: limit(MINUTE, 30, 'token requests') };
+const connect = connectRouters(db, () => secureCookie, oauthLimits);
+app.use('/oauth', connect.oauth);
 // Anything that changes something.
 app.use('/api', (req, res, next) =>
   req.method === 'GET' || req.method === 'HEAD' ? next() : writeLimit(req, res, next)
@@ -202,6 +219,8 @@ app.use('/api', (req, res, next) => {
   if (req.user) return next();
   res.status(401).json({ error: 'Sign in required' });
 });
+
+app.use('/api/connected-apps', connect.apps);
 
 /**
  * Sizes and ranges for what people type into a place, a spot or a route.
@@ -268,7 +287,10 @@ app.get('/api/auth/:provider/callback', async (req, res) => {
     if (user.banned) return fail('This account has been suspended.');
     const { token, maxAgeMs } = createSession(db, user.id);
     res.cookie(SESSION_COOKIE, token, { ...secureCookie, maxAge: maxAgeMs });
-    res.redirect('/');
+    // Somebody who was sent here to sign in before connecting an app goes back to that consent page.
+    const back = safeReturn(readCookie(req.headers.cookie, RETURN_COOKIE));
+    if (back) res.clearCookie(RETURN_COOKIE, secureCookie);
+    res.redirect(back ?? '/');
   } catch (err) {
     console.error(`[auth] ${req.params.provider} sign-in failed:`, (err as Error).message);
     fail('Sign-in could not be completed. Please try again.');
