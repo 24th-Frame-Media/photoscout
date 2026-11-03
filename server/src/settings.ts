@@ -80,6 +80,11 @@ export function tfnswKey(db: Db): string {
   return getSettings(db).tfnswApiKey;
 }
 
+/** Where the Convoyage app lives (env CONVOYAGE_URL, no trailing slash), or '' when it is not set. */
+export function convoyageUrl(): string {
+  return (process.env.CONVOYAGE_URL ?? '').trim().replace(/\/+$/, '');
+}
+
 /** What GET /api/settings returns: everything except the key itself. */
 export type PublicSettings = Omit<Settings, 'tfnswApiKey'> & { tfnswApiKeySet: boolean; tfnswApiKeyFromEnv: boolean };
 
@@ -88,6 +93,7 @@ export function publicSettings(settings: Settings): PublicSettings {
   return {
     ...rest,
     tfnswApiKeySet: Boolean(tfnswApiKey), tfnswApiKeyFromEnv: Boolean(process.env.TFNSW_API_KEY),
+    convoyageUrl: convoyageUrl(),
   };
 }
 
@@ -100,6 +106,7 @@ export function memberSettings(settings: Settings) {
     home: settings.home,
     areas: settings.areas,
     tfnswApiKeySet: Boolean(settings.tfnswApiKey),
+    convoyageUrl: convoyageUrl(),
   };
 }
 

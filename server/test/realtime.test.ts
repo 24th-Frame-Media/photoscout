@@ -6,7 +6,6 @@ import { connected, refusal } from './socketHelpers.js';
 // A short heartbeat so the dead-socket test does not take half a minute.
 const app = await startApp({ ADMIN_IDS: 'discord:900' }, { heartbeatMs: 200 });
 const { db } = await import('../src/db.js');
-const { MAX_MEMBERS, MAX_ROOMS_PER_USER } = await import('../src/convoy.js');
 after(() => app.close());
 
 const people: Record<string, Client> = {};
@@ -21,19 +20,6 @@ const carol = await person('Carol', '333');
 const admin = app.client();
 await app.signIn(admin, 'discord', { id: '900', name: 'Rootuser' });
 const idOf = async (c: Client): Promise<string> => (await c('GET', '/api/auth/status')).json.user.id;
-
-/** Out of every convoy, so one test's rooms do not count against the next test's three. */
-async function leaveAll(...clients: Client[]): Promise<void> {
-  for (const c of clients) {
-    const box = await connected(app.socket(c));
-    for (const room of box.all[0].rooms) { box.send({ t: 'convoy.leave', room: room.code }); await box.next((m) => m.t === 'left'); }
-    box.ws.close();
-  }
-}
-const create = async (box: Awaited<ReturnType<typeof connected>>, name = 'Run') => {
-  box.send({ t: 'convoy.create', name });
-  return (await box.next((m) => m.t === 'room' && m.room.name === name)).room;
-};
 
 test('a socket needs a session cookie and this site as its Origin', async () => {
   assert.equal(await refusal(app.socket(undefined, { cookie: null })), 401, 'no cookie');
@@ -80,157 +66,12 @@ test('a socket that stops answering pings is dropped', async () => {
   assert.equal(code, 1006);
 });
 
-test('join by code works, a wrong code fails, and the convoy shows everyone', async () => {
-  const a = await connected(app.socket(alice));
-  const b = await connected(app.socket(bob));
-  const room = await create(a, 'Sunday run');
-  assert.match(room.code, /^[A-HJ-KM-NP-Z2-9]{8}$/);
-  assert.equal(room.leader, await idOf(alice));
-  assert.equal(room.members.length, 1);
-
-  b.send({ t: 'convoy.join', code: '22222222' });
-  assert.match((await b.next((m) => m.t === 'error')).error, /No convoy has that code/);
-  b.send({ t: 'convoy.join', code: 'short' });
-  assert.match((await b.next((m) => m.t === 'error')).error, /not a convoy code/);
-
-  b.send({ t: 'convoy.join', code: room.code.toLowerCase() });
-  const joined = await b.next((m) => m.t === 'room' && m.room.members.length === 2);
-  assert.deepEqual(joined.room.members.map((m: { username: string }) => m.username), ['Alice', 'Bobby']);
-  assert.deepEqual(Object.keys(joined.room.members[0]).sort(), ['avatar', 'id', 'lastSeen', 'online', 'position', 'username']);
-  await a.next((m) => m.t === 'room' && m.room.members.length === 2);
-
-  // Only the leader sets where it is going.
-  b.send({ t: 'convoy.dest', room: room.code, destination: { lat: 1, lng: 2, label: 'Nope' } });
-  assert.match((await b.next((m) => m.t === 'error')).error, /Only the leader/);
-  a.send({ t: 'convoy.dest', room: room.code, destination: { lat: -33.4, lng: 149.5, label: 'Mount Panorama' } });
-  const dest = await b.next((m) => m.t === 'room' && m.room.destination);
-  assert.deepEqual(dest.room.destination, { lat: -33.4, lng: 149.5, label: 'Mount Panorama' });
-
-  a.send({ t: 'convoy.route', room: room.code, route: { name: 'Mountain loop', stops: [[149.5, -33.4], [149.6, -33.5], [149.5, -33.4]] } });
-  const sharedRoute = await b.next((m) => m.t === 'room' && m.room.route);
-  assert.deepEqual(sharedRoute.room.route, { name: 'Mountain loop', stops: [[149.5, -33.4], [149.6, -33.5], [149.5, -33.4]] });
-
-  // Leading can be handed over.
-  const bobId = await idOf(bob);
-  a.send({ t: 'convoy.lead', room: room.code, to: bobId });
-  await b.next((m) => m.t === 'room' && m.room.leader === bobId);
-  await a.next((m) => m.t === 'room' && m.room.leader === bobId);
-  a.ws.close();
-  b.ws.close();
-  await leaveAll(alice, bob);
-});
-
-test('positions reach the others, are throttled, stop on leave and on disconnect, and are never stored', async () => {
-  const lat = -33.8688197, lng = 151.2092955;
-  const a = await connected(app.socket(alice));
-  const b = await connected(app.socket(bob));
-  const room = await create(a, 'Positions');
-  b.send({ t: 'convoy.join', code: room.code });
-  await a.next((m) => m.t === 'room' && m.room.members.length === 2);
-  const aliceId = await idOf(alice);
-
-  a.send({ t: 'pos', lat, lng, heading: 270, speed: 22.5 });
-  const got = await b.next((m) => m.t === 'pos');
-  assert.equal(got.id, aliceId);
-  assert.equal(got.room, room.code);
-  assert.deepEqual([got.lat, got.lng, got.heading, got.speed], [lat, lng, 270, 22.5]);
-  assert.ok(Math.abs(got.ts - Date.now()) < 5000, 'stamped by the server');
-  assert.equal(await a.quietly((m) => m.t === 'pos'), 0, 'not echoed to the sender');
-
-  // The next four inside the same second are dropped.
-  for (let i = 0; i < 4; i++) a.send({ t: 'pos', lat: lat + 0.001 * (i + 1), lng, heading: null, speed: null });
-  assert.equal(await b.quietly((m) => m.t === 'pos', 300), 0);
-
-  // A late joiner is handed the latest position with the list.
-  const c = await connected(app.socket(carol));
-  c.send({ t: 'convoy.join', code: room.code });
-  const seen = await c.next((m) => m.t === 'room' && m.room.members.length === 3);
-  assert.equal(seen.room.members.find((m: { username: string }) => m.username === 'Alice').position.lat, lat);
-
-  // Nothing is in the database: not as a number, not as text.
-  const dump = JSON.stringify(
-    (db.handle.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
-      .map((t) => db.handle.prepare(`SELECT * FROM "${t.name}"`).all()),
-    (_k, v) => (typeof v === 'bigint' ? String(v) : v),
-  );
-  assert.ok(!dump.includes('33.8688197') && !dump.includes('151.2092955'), 'a position is in a table');
-
-  // Bobby drives off the end of coverage: Alice sees him drop, with no position.
-  b.ws.close();
-  const dropped = await a.next((m) => m.t === 'room' && m.room.members.some((x: { username: string; online: boolean }) => x.username === 'Bobby' && !x.online));
-  const gone = dropped.room.members.find((m: { username: string }) => m.username === 'Bobby');
-  assert.equal(gone.position, null);
-  assert.ok(gone.lastSeen > 0);
-
-  // Carol leaves: the others stop seeing her, and she hears it.
-  c.send({ t: 'convoy.leave', room: room.code });
-  await c.next((m) => m.t === 'left' && m.room === room.code);
-  const after = await a.next((m) => m.t === 'room' && m.room.members.length === 2);
-  assert.ok(!after.room.members.some((m: { username: string }) => m.username === 'Carol'));
-  // ...and what she sends now goes nowhere.
-  c.send({ t: 'pos', lat: 1, lng: 1, heading: null, speed: null });
-  assert.equal(await a.quietly((m) => m.t === 'pos' && m.id !== aliceId, 300), 0);
-
-  // Reconnecting picks the convoy back up.
-  const again = await connected(app.socket(bob));
-  assert.equal(again.all[0].rooms[0].code, room.code);
-  a.ws.close(); c.ws.close(); again.ws.close();
-  await leaveAll(alice, bob, carol);
-});
-
-test('a leader can remove someone who got the code', async () => {
-  const a = await connected(app.socket(alice));
-  const b = await connected(app.socket(bob));
-  const room = await create(a, 'Private');
-  b.send({ t: 'convoy.join', code: room.code });
-  const bobId = (await b.next((m) => m.t === 'room' && m.room.members.length === 2)).room.members[1].id;
-
-  b.send({ t: 'convoy.remove', room: room.code, id: await idOf(alice) });
-  assert.match((await b.next((m) => m.t === 'error')).error, /Only the leader/);
-  a.send({ t: 'convoy.remove', room: room.code, id: bobId });
-  assert.equal((await b.next((m) => m.t === 'left')).removed, true);
-  assert.equal((await a.next((m) => m.t === 'room' && m.room.members.length === 1)).room.members[0].username, 'Alice');
-  b.send({ t: 'convoy.join', code: room.code });
-  assert.match((await b.next((m) => m.t === 'error')).error, /removed you/);
-  a.ws.close(); b.ws.close();
-  await leaveAll(alice, bob);
-});
-
-test('the room is capped at 30, and a person at 3 convoys', async () => {
-  const owner = await connected(app.socket(alice));
-  const room = await create(owner, 'Full');
-  const joiners = [];
-  for (let i = 1; i < MAX_MEMBERS; i++) {
-    const c = await person(`Driver${i}`, `d${i}`);
-    const box = await connected(app.socket(c));
-    box.send({ t: 'convoy.join', code: room.code });
-    await box.next((m) => m.t === 'room');
-    joiners.push(box);
-  }
-  const late = await person('Latecomer', 'late');
-  const box = await connected(app.socket(late));
-  box.send({ t: 'convoy.join', code: room.code });
-  assert.match((await box.next((m) => m.t === 'error')).error, /full/);
-  // Twenty-nine people, and the owner: a freed place can be taken.
-  joiners[0].send({ t: 'convoy.leave', room: room.code });
-  await joiners[0].next((m) => m.t === 'left');
-  box.send({ t: 'convoy.join', code: room.code });
-  assert.equal((await box.next((m) => m.t === 'room')).room.members.length, MAX_MEMBERS);
-
-  const busy = await connected(app.socket(late));
-  for (let i = 1; i < MAX_ROOMS_PER_USER; i++) await create(busy, `Extra ${i}`);
-  busy.send({ t: 'convoy.create', name: 'One too many' });
-  assert.match((await busy.next((m) => m.t === 'error')).error, /3 convoys/);
-  for (const j of joiners) j.ws.close();
-  owner.ws.close(); box.ws.close(); busy.ws.close();
-});
-
 test('a flood is dropped, then the socket is closed; big, binary and malformed messages are refused', async () => {
   const c = await connected(app.socket(carol));
   c.ws.send('not json');
   assert.match((await c.next((m) => m.t === 'error')).error, /JSON/);
-  c.ws.send(JSON.stringify({ t: 'pos', lat: 200, lng: 0 }));
-  assert.match((await c.next((m) => m.t === 'error')).error, /lat/);
+  c.ws.send(JSON.stringify({ t: 'nope' }));
+  assert.match((await c.next((m) => m.t === 'error')).error, /Unknown message/);
   assert.equal(c.ws.readyState, c.ws.OPEN, 'bad messages alone do not end the socket');
 
   const flood = await connected(app.socket(carol));
@@ -240,7 +81,7 @@ test('a flood is dropped, then the socket is closed; big, binary and malformed m
   assert.ok(answered >= 10 && answered <= 15, `${answered} of 300 were answered; the rest were dropped`);
 
   const big = await connected(app.socket(carol));
-  big.ws.send(JSON.stringify({ t: 'convoy.create', name: 'x'.repeat(5000) }));
+  big.ws.send(JSON.stringify({ t: 'ping', pad: 'x'.repeat(5000) }));
   assert.equal(await big.closed, 1009);
 
   const bin = await connected(app.socket(carol));

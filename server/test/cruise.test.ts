@@ -1,7 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startApp } from './httpHarness.js';
-import { connected } from './socketHelpers.js';
 
 const app = await startApp({ ADMIN_IDS: 'discord:900' });
 after(() => app.close());
@@ -130,43 +129,4 @@ test('moving the event cannot leave a roll-out time outside it', async () => {
   assert.match(later.json.error, /roll-out/);
   const together = await alice('PATCH', `/api/community-events/${made.id}`, { startTime: inHours(100), endTime: inHours(104), cruise: { rollOut: inHours(101) } });
   assert.equal(together.status, 200, JSON.stringify(together.json));
-});
-
-test('the organiser starts the convoy, and those going join it with one message', async () => {
-  const made = (await alice('POST', '/api/community-events', event(drawn({ type: 'circuit' })))).json;
-  const plain = (await alice('POST', '/api/community-events', event())).json;
-  const a = await connected(app.socket(alice));
-  const b = await connected(app.socket(bob));
-
-  b.send({ t: 'convoy.cruise', eventId: made.id });
-  assert.match((await b.next((m) => m.t === 'error')).error, /Say you are going/);
-  await bob('PUT', `/api/community-events/${made.id}/rsvp`);
-  b.send({ t: 'convoy.cruise', eventId: made.id });
-  assert.match((await b.next((m) => m.t === 'error')).error, /organiser has not started/);
-
-  a.send({ t: 'convoy.cruise', eventId: plain.id });
-  assert.match((await a.next((m) => m.t === 'error')).error, /No such cruise/, 'an event with no cruise has no convoy');
-
-  a.send({ t: 'convoy.cruise', eventId: made.id });
-  const room = (await a.next((m) => m.t === 'room')).room;
-  assert.equal(room.eventId, made.id);
-  assert.equal(room.name, 'Sunset cruise');
-  assert.deepEqual(room.destination, { lat: -33.42, lng: 149.58, label: 'Servo car park, bring a full tank' });
-  assert.deepEqual(room.route, { name: 'Cruise route', stops: [...line, line[0]] });
-  // Asking again is the same convoy.
-  a.send({ t: 'convoy.cruise', eventId: made.id });
-  assert.equal((await a.next((m) => m.t === 'room')).room.code, room.code);
-
-  b.send({ t: 'convoy.cruise', eventId: made.id });
-  const joined = await b.next((m) => m.t === 'room');
-  assert.equal(joined.room.code, room.code);
-  assert.equal(joined.room.members.length, 2);
-
-  // Not going any more does not put you out, but a stranger who never RSVP'd cannot get in.
-  const carol = app.client();
-  await app.signIn(carol, 'google', { id: '333', name: 'Carol' });
-  const c = await connected(app.socket(carol));
-  c.send({ t: 'convoy.cruise', eventId: made.id });
-  assert.match((await c.next((m) => m.t === 'error')).error, /Say you are going/);
-  a.ws.close(); b.ws.close(); c.ws.close();
 });

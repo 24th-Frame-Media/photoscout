@@ -55,3 +55,16 @@ test('settings: per-area topics and hidden categories are trimmed, deduped and d
   assert.equal('topics' in settings.areas[1], false);
   assert.equal('hiddenCategories' in settings.areas[1], false);
 });
+
+test('GET /api/settings carries CONVOYAGE_URL without a trailing slash, and an empty string when unset', async () => {
+  const { convoyageUrl } = await import('../src/settings.js');
+  const before = process.env.CONVOYAGE_URL;
+  try {
+    delete process.env.CONVOYAGE_URL;
+    assert.equal(convoyageUrl(), '');
+    process.env.CONVOYAGE_URL = ' https://convoyage.example/ ';
+    assert.equal(convoyageUrl(), 'https://convoyage.example');
+  } finally {
+    if (before === undefined) delete process.env.CONVOYAGE_URL; else process.env.CONVOYAGE_URL = before;
+  }
+});
