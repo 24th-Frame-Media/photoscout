@@ -168,7 +168,7 @@ export default function Settings({ user, account, onChange }: { user: User | nul
       </select>
       <div className="settings__body">
       {/* Outside the fieldset below: your own account is yours to change, admin or not. */}
-      {tab === 'account' && user && <><Account user={user} account={account} onChange={onChange} /><CalendarLink /></>}
+      {tab === 'account' && user && <><Account user={user} account={account} onChange={onChange} /><CalendarLink /><ConnectedApps /></>}
       {!isAdmin && tab !== 'account' && !(pluginTab && !pluginTab.admin) && <div className="banner">Only an admin can change these.</div>}
       <fieldset disabled={!isAdmin} className="bare">
         {tab === 'areas' && <section>
@@ -407,6 +407,28 @@ function CalendarLink() {
         {exists && <button disabled={busy} onClick={() => void revoke()}>Turn it off</button>}
         {exists && !url && <span className="hint">You have a link. Making a new one stops the old one working.</span>}
       </div>
+      {error && <p className="status-line error">{error}</p>}
+    </section>
+  );
+}
+
+/** Apps (like Convoyage) you have let act as you. Signing out does not disconnect them; this does. */
+function ConnectedApps() {
+  const [apps, setApps] = useState<Awaited<ReturnType<typeof api.connectedApps>> | null>(null);
+  const [error, setError] = useState('');
+  const load = () => api.connectedApps().then(setApps).catch((err) => setError((err as Error).message));
+  useEffect(() => { void load(); }, []);
+  const disconnect = (id: string) => api.disconnectApp(id).then(load).catch((err) => setError((err as Error).message));
+  if (apps && !apps.length && !error) return null;
+  return (
+    <section className="calendarlink">
+      <h2>Connected apps</h2>
+      {apps?.map((a) => (
+        <div key={a.id} className="eventcard__actions">
+          <span><strong>{a.name}</strong> <span className="hint">{a.scopes.join(', ')} · connected {a.createdAt.slice(0, 10)} · {a.lastUsedAt ? `last used ${a.lastUsedAt.slice(0, 10)}` : 'never used'}</span></span>
+          <button onClick={() => void disconnect(a.id)}>Disconnect</button>
+        </div>
+      ))}
       {error && <p className="status-line error">{error}</p>}
     </section>
   );

@@ -672,6 +672,8 @@ export const api = {
   calendarLink: () => fetch('/api/calendar-link').then((r) => json<{ exists: boolean; createdAt: string | null }>(r)),
   makeCalendarLink: () => fetch('/api/calendar-link', { method: 'POST' }).then((r) => json<{ token: string; url: string }>(r)),
   revokeCalendarLink: () => fetch('/api/calendar-link', { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
+  connectedApps: () => fetch('/api/connected-apps').then((r) => json<{ id: string; name: string; scopes: string[]; createdAt: string; lastUsedAt: string | null }[]>(r)),
+  disconnectApp: (id: string) => fetch(`/api/connected-apps/${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
 
   // --- events (open to visitors; starring and hiding need a session and are your own) ---
   events: () => fetch('/api/events').then((r) => json<EventItem[]>(r)),
