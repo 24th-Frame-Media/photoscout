@@ -33,6 +33,9 @@ services:
       # Where the web crawler below is listening (the events engine asks it for
       # finds and sends it verdicts). Settings can point it elsewhere.
       CRAWLER_URL: ${CRAWLER_URL:-http://crawler:3002}
+      # The stealth Chromium beside it, for the Facebook reader. Settings can
+      # override this; unset points at the compose service below.
+      FACEBOOK_CDP_URL: ${FACEBOOK_CDP_URL:-http://chromium:9222}
       # Driving directions. The bundled osrm service below, once its data is
       # preprocessed (see README: Driving directions). Unset outside Docker, it
       # falls back to the public OSRM demo, which is for development only.
@@ -65,8 +68,9 @@ services:
     environment:
       CRAWLER_PORT: "3002"
       CRAWLER_ENABLED: ${CRAWLER_ENABLED:-true}
+      CRAWLER_RESPECT_ROBOTS: ${CRAWLER_RESPECT_ROBOTS:-false}
       CRAWLER_MAX_PAGES: ${CRAWLER_MAX_PAGES:-300}
-      CRAWLER_MAX_DEPTH: ${CRAWLER_MAX_DEPTH:-2}
+      CRAWLER_MAX_DEPTH: ${CRAWLER_MAX_DEPTH:-3}
       CRAWLER_HOST_DELAY_MS: ${CRAWLER_HOST_DELAY_MS:-1500}
       CRAWLER_INTERVAL_MIN: ${CRAWLER_INTERVAL_MIN:-30}
       TZ: ${TZ:-Australia/Sydney}
@@ -79,6 +83,29 @@ services:
     cpus: 1
     pids_limit: 128
     restart: unless-stopped
+
+  # A real Chromium for sources that render client-side. Facebook is the one
+  # that needs it today: signed-in feeds answer a plain request with a login
+  # wall. Compose apps reach it as chromium:9222; the loopback publish lets
+  # `npm run dev` on the host use the same container.
+  chromium:
+    build:
+      context: ./docker/chromium
+    image: photoscout-stealth-chromium:latest
+    container_name: photoscout-chromium
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9222:9222"
+    expose:
+      - "9222"
+    volumes:
+      - chromium-profile:/profile
+    security_opt:
+      - seccomp:unconfined
+    shm_size: 1gb
+    environment:
+      - CHROMIUM_PORT=9222
+      - CHROMIUM_INTERNAL_PORT=9221
 
   # Routing for Drive: OSRM on the Australia extract, preprocessed once into ./osrm
   # (README: Driving directions). Not published to the host; the app asks it.
@@ -94,3 +121,4 @@ services:
 volumes:
   photoscout-data:
   crawler-data:
+  chromium-profile:

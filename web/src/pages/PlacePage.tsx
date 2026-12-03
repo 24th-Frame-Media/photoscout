@@ -5,6 +5,7 @@ import { alignments, goodNow } from '../map/sun.js';
 import { useMapTime, ymd } from '../time.js';
 import DayStrip from '../components/DayStrip.js';
 import { GoodTimesChips } from '../components/GoodTimesEditor.js';
+import LocationAiCard from '../components/LocationAiCard.js';
 import { Lightbox } from '../components/Photos.js';
 import { formatAlignment } from '../components/SpotPanel.js';
 
@@ -18,9 +19,9 @@ export default function PlacePage() {
   const [open, setOpen] = useState<{ list: Photo[]; i: number } | null>(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (!id) return;
-    Promise.all([api.place(id), api.spots({ placeId: id })])
+  const loadPlace = () => {
+    if (!id) return Promise.resolve();
+    return Promise.all([api.place(id), api.spots({ placeId: id })])
       .then(async ([p, s]) => {
         setPlace(p);
         setSpots(s);
@@ -28,10 +29,14 @@ export default function PlacePage() {
         setPhotos(Object.fromEntries(s.map((x, i) => [x.id, lists[i]])));
       })
       .catch((err) => setError((err as Error).message));
+  };
+
+  useEffect(() => {
+    void loadPlace();
   }, [id]);
 
   if (error) return <div className="page"><p className="status-line error">{error}</p></div>;
-  if (!place) return <div className="page"><p className="hint">Loading…</p></div>;
+  if (!place) return <div className="page"><p className="hint">Loading</p></div>;
 
   return (
     <div className="page">
@@ -48,8 +53,9 @@ export default function PlacePage() {
       </div>
       {place.notes && <p>{place.notes}</p>}
       {place.access && <p className="hint">Access: {place.access}</p>}
+      <LocationAiCard kind="place" id={place.id} canApply onApplied={loadPlace} />
 
-      {spots.length === 0 && <div className="empty">No spots in this place yet. Add one from the map.</div>}
+      {spots.length === 0 && <div className="empty">No spots recorded here. Add one from the map.</div>}
       <div className="spotgrid">
         {spots.map((s) => {
           const next = alignments(s, time, 365, 1)[0];

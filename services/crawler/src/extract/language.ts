@@ -1,6 +1,6 @@
 import { CrawledEvent } from '../types.js';
 import { isWorthKeeping, parseEnd, parseWhen } from '../shared/when.js';
-import { whenFromText } from '../shared/textWhen.js';
+import { dateInUrl, whenFromText } from '../shared/textWhen.js';
 import { cleanDescription, cleanLine } from '../shared/text.js';
 import { tidyFind } from '../tidy.js';
 
@@ -37,6 +37,39 @@ export function extractBodyText(html: string): string {
     .replace(/<(script|style|noscript|svg|template|iframe)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<(nav|footer|header)\b[\s\S]*?<\/\1>/gi, ' ');
   return cleanDescription(stripped).slice(0, 30000);
+}
+
+/**
+ * A price as the page states it.
+ *
+ * Only a dollar amount near admission language counts: a raffle prize or a
+ * sponsor's turnover is not the ticket price. A free event is worth saying so,
+ * because "Free" is a better answer than an empty field.
+ */
+export function priceFromText(text: string): string | undefined {
+  if (/\b(?:free entry|free admission|free event|no entry fee|no admission fee|spectators free|entry is free|admission is free|gold coin donation)\b/i.test(text)) {
+    return 'Free';
+  }
+  const admission = /(entry|admission|tickets?|price|cost|door|per person|pp|adult|child|concession|family|students?)/i;
+  for (const m of text.matchAll(/\$\s?\d+(?:\.\d{2})?(?:\s*(?:-|–|—|to)\s*\$?\s?\d+(?:\.\d{2})?)?/gi)) {
+    const around = text.slice(Math.max(0, (m.index ?? 0) - 90), (m.index ?? 0) + m[0].length + 90);
+    if (admission.test(around)) return m[0].replace(/\s+/g, '').replace(/^(\$)(\d)/, '$1$2');
+  }
+  const amount = /(?:entry|admission|tickets?|price|cost|door)\s*[:\-–—]?\s*(\d+(?:\.\d{2})?)\s*(?:dollars?|aud)?/i.exec(text);
+  return amount ? `$${amount[1]}` : undefined;
+}
+
+/** Page-level facts that structured event data often leaves out. */
+export function pageDefaults(html: string, pageUrl: string): { imageUrl?: string; description?: string; priceText?: string } {
+  let imageUrl = getMeta(html, 'og:image') || getMeta(html, 'twitter:image');
+  if (imageUrl) imageUrl = resolveUrl(imageUrl, pageUrl);
+  // A site logo is not a picture of the event. Sites without a real flyer
+  // often point og:image at the logo; leaving it out is better than a card
+  // full of crests.
+  if (imageUrl && /(?:^|[\/_-])(logo|favicon|sprite|placeholder|site-icon)(?:[\/_.-]|$)/i.test(imageUrl)) imageUrl = '';
+  const description = getMeta(html, 'og:description') || getMeta(html, 'description') || getMeta(html, 'twitter:description') || undefined;
+  const priceText = priceFromText(extractBodyText(html));
+  return { imageUrl: imageUrl || undefined, description, priceText };
 }
 
 async function isOllamaReachable(ollamaUrl: string): Promise<boolean> {
@@ -90,7 +123,7 @@ export async function eventsFromLanguage(
       html
     );
   const hasEventVocab =
-    /\b(?:events?|festivals?|fairs?|fetes?|markets?|concerts?|gigs?|rallys?|rallies|expos?|shows?|meets?|tournaments?|tickets?|doors\s+open|free\s+admission)\b/i.test(
+    /\b(?:events?|festivals?|fairs?|fetes?|markets?|concerts?|gigs?|rallys?|rallies|rallysprint|expos?|shows?|meets?|tournaments?|tickets?|doors\s+open|gates\s+open|free\s+admission|free\s+entry|track\s+days?|drift(?:ing)?|hill\s?climb|motorkhana|khanacross|speedway|drag\s+(?:racing|strip)|roll\s+racing|burnouts?|supercars|cars\s+(?:and|&)\s+coffee|swap\s+meet|show\s+(?:and|&|'n'|n)\s+shine|time\s+attack|motorsport|raceway|scrutineering|qualifying|spectators?)\b/i.test(
       html
     );
 
@@ -146,20 +179,39 @@ export async function eventsFromLanguage(
 
   const fullText = `${title}\n${description}\n${bodyText}`;
 
-  // If no valid <time> element, use whenFromText(bodyText, null, now)
+  // If no valid <time> element, use whenFromText(bodyText, from, now), with the
+  // page URL's own date as the anchor so a year the prose leaves out is not
+  // guessed forward into next year.
   if (!startTime) {
-    const when = whenFromText(bodyText, null, now) ?? whenFromText(fullText, null, now);
+    const from = dateInUrl(pageUrl);
+    const when = whenFromText(bodyText, from, now) ?? whenFromText(fullText, from, now);
     if (when && isWorthKeeping(when.startTime, now)) {
       startTime = when.startTime;
       dateOnly = when.dateOnly;
     }
   }
 
-  // Location:
-  // A mention of an area anywhere on the page is not an address; leave it
-  // undefined unless something more specific fills it in below.
+  // Location & price:
+  // Extract explicitly labeled venue/where/address or a full street address so
+  // unrelated town mentions in prose never misplace an event.
   let address: string | undefined;
   let venueName: string | undefined;
+  let priceText: string | undefined;
+
+  const venueMatch = /(?:^|\n|\s{2,})(?:Venue|Where|Location)\s*:\s*([^\n|•]{3,100})/i.exec(bodyText);
+  if (venueMatch) venueName = cleanLine(venueMatch[1]);
+  const addrMatch = /(?:^|\n|\s{2,})Address\s*:\s*([^\n|•]{5,140})/i.exec(bodyText);
+  if (addrMatch) address = cleanLine(addrMatch[1]);
+  if (!address) {
+    const streetMatch = /\b(\d{1,5}[A-Za-z]?\s+[A-Z][a-zA-Z0-9\s'-]{2,40}\s(?:Street|St|Road|Rd|Avenue|Ave|Drive|Dr|Highway|Hwy|Parade|Pde|Way|Lane|Ln|Circuit|Crescent|Cres|Boulevard|Blvd)(?:,\s*[A-Z][a-zA-Z\s'-]{2,40})?(?:,\s*(?:NSW|VIC|QLD|WA|SA|TAS|ACT|NT))?(?:\s+\d{4})?)\b/.exec(bodyText);
+    if (streetMatch) address = cleanLine(streetMatch[1]);
+  }
+  priceText = priceFromText(bodyText);
+
+  const latMeta = parseFloat(getMeta(html, 'place:location:latitude') || getMeta(html, 'og:latitude') || '');
+  const lngMeta = parseFloat(getMeta(html, 'place:location:longitude') || getMeta(html, 'og:longitude') || '');
+  const lat = Number.isFinite(latMeta) && Math.abs(latMeta) <= 90 ? latMeta : undefined;
+  const lng = Number.isFinite(lngMeta) && Math.abs(lngMeta) <= 180 ? lngMeta : undefined;
 
   // 3. Mealie-style LLM Fallback (Ollama):
   // If llmConfig?.ollamaUrl and llmConfig?.model are provided and reachable,
@@ -250,6 +302,9 @@ export async function eventsFromLanguage(
     endTime,
     venueName: venueName || undefined,
     address: address || undefined,
+    lat,
+    lng,
+    priceText,
     url: pageUrl,
     imageUrl: imageUrl || undefined,
     dateOnly,

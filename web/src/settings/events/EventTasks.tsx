@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Ticket, UiIcon } from '../../components/UiIcon.js';
 import { api, LogEntry, TaskStatus } from './api.js';
 import { isNotSetUp, SetUpNotice } from './shared.js';
 
@@ -174,11 +175,11 @@ export default function Tasks() {
   }
 
   if (notSetUp) return <SetUpNotice />;
-  if (!tasks) return <p className="hint">Loading…</p>;
+  if (!tasks) return <p className="hint">Loading</p>;
 
   return (
     <>
-      <h2>🎟 Events</h2>
+      <h2><UiIcon icon={Ticket} size={18} /> Events</h2>
       <p className="hint" style={{ margin: '0 0 14px' }}>
         The jobs that run in the background. Each one refuses to start a second
         copy of itself, and the two that drive a browser take it in turns.
@@ -208,7 +209,7 @@ export default function Tasks() {
                   onClick={() => void run(task)}
                   disabled={busy === task.name || task.running || Boolean(task.blockedBy)}
                 >
-                  {task.running ? 'Running…' : 'Run now'}
+                  {task.running ? 'Running' : 'Run now'}
                 </button>
               </div>
             </div>

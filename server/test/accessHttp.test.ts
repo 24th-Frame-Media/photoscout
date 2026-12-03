@@ -13,7 +13,7 @@ await app.signIn(member, 'google', { id: 'm1', name: 'Member' });
 await app.signIn(admin, 'google', { id: 'admin1', name: 'Admin' });
 
 /** What a visitor may read when public reads are on, and what the gate refuses when they are not. */
-const MAP_READS = ['/api/places', '/api/spots', '/api/routes', '/api/settings', '/api/events', '/api/feed', '/api/plugins-web'];
+const MAP_READS = ['/api/places', '/api/spots', '/api/routes', '/api/settings', '/api/events', '/api/plugins-web'];
 
 /** Put the environment back however a test leaves it. */
 function withEnv<T>(value: string, fn: () => Promise<T>): Promise<T> {
@@ -68,7 +68,7 @@ test('an admin can open the public map and close it again, and bad input changes
     assert.equal((await anon('GET', path)).status, 200, `public: ${path}`);
   }
   // What was never public stays behind sign-in, and so does the setting itself.
-  for (const path of ['/api/users', '/api/geocode?q=sydney', '/api/settings/access', '/api/tasks', '/api/chat']) {
+  for (const path of ['/api/users', '/api/geocode?q=sydney', '/api/settings/access', '/api/tasks', '/api/api-keys']) {
     assert.equal((await anon('GET', path)).status, 401, `still closed: ${path}`);
   }
   assert.equal((await anon('POST', '/api/spots', { name: 'x', lat: 0, lng: 0 })).status, 401);

@@ -1,12 +1,13 @@
 import express from 'express';
 import { Db } from './db.js';
-import { SESSION_COOKIE, normalizePath, readCookie, secureEqual } from './auth.js';
+import { SESSION_COOKIE, cookieName, normalizePath, readHostCookie, secureEqual } from './auth.js';
 import { findUserById, sessionUser } from './authStore.js';
 import { publicUrl } from './oauth.js';
 import {
   CHALLENGE, SCOPES, Scope, bearerUser, exchangeCode, findClient, issueCode, listConnectedApps, newScopes, refresh,
   revokeByToken, revokeOwnGrant, scopeFor, type Client,
 } from './connect.js';
+import { API_KEY_PREFIX, apiKeyUser } from './apiKeys.js';
 import crypto from 'node:crypto';
 
 /** Where a person who was not signed in is sent back to after signing in (see the sign-in callback in app.ts). */
@@ -31,10 +32,23 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
  */
 export function bearerAuth(db: Db): express.RequestHandler {
   return (req, res, next) => {
-    const header = req.headers.authorization;
-    if (header === undefined) return next();
-    const m = /^Bearer\s+(\S+)$/i.exec(header);
-    const auth = m ? bearerUser(db, m[1]) : null;
+    const authHeader = req.headers.authorization;
+    const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : undefined;
+    if (authHeader === undefined && !apiKeyHeader) return next();
+
+    let token: string | null = null;
+    if (authHeader !== undefined) {
+      const m = /^Bearer\s+(\S+)$/i.exec(authHeader);
+      token = m ? m[1] : null;
+    } else if (apiKeyHeader) {
+      token = apiKeyHeader;
+    }
+
+    const auth = token
+      ? token.startsWith(API_KEY_PREFIX)
+        ? apiKeyUser(db, token)
+        : bearerUser(db, token)
+      : null;
     if (!auth) {
       res.set('WWW-Authenticate', 'Bearer error="invalid_token"');
       return res.status(401).json({ error: 'Invalid or expired access token' });
@@ -99,20 +113,21 @@ button.allow{background:#1a6fe0;border-color:#1a6fe0;color:#fff}small{opacity:.7
     return `'self' ${/^https?:$/.test(u.protocol) ? u.origin : u.protocol}`;
   };
 
-  const signedIn = (req: express.Request) => sessionUser(db, readCookie(req.headers.cookie, SESSION_COOKIE));
+  const signedIn = (req: express.Request) => sessionUser(db, readHostCookie(req.headers.cookie, SESSION_COOKIE));
 
   oauth.get('/authorize', limits.authorize, (req, res) => {
     const checked = check(req.query);
     if (!checked.ok) return 'page' in checked ? page(res, 400, 'Cannot connect', `<h1>Cannot connect</h1><p>${esc(checked.page)}</p>`) : res.redirect(checked.redirect);
     const user = signedIn(req);
+    const opts = cookieOpts();
     if (!user) {
       // Sign in, and the callback brings the browser back here (it only accepts a path that starts with /oauth/authorize?).
-      res.cookie(RETURN_COOKIE, req.originalUrl, { ...cookieOpts(), maxAge: 10 * 60_000 });
+      res.cookie(cookieName(RETURN_COOKIE, opts.secure), req.originalUrl, { ...opts, maxAge: 10 * 60_000 });
       return res.redirect('/login');
     }
     const { client, redirectUri, scopes, state, challenge } = checked.value;
     const csrf = crypto.randomBytes(24).toString('base64url');
-    res.cookie(CONSENT_COOKIE, csrf, { ...cookieOpts(), maxAge: 10 * 60_000 });
+    res.cookie(cookieName(CONSENT_COOKIE, opts.secure), csrf, { ...opts, maxAge: 10 * 60_000 });
     const hidden = (k: string, v: string) => `<input type="hidden" name="${k}" value="${esc(v)}">`;
     const name = findUserById(db, user.id)?.username ?? '';
     page(res, 200, `Connect ${client.name}`, `<h1>Connect ${esc(client.name)}?</h1>
@@ -125,12 +140,13 @@ button.allow{background:#1a6fe0;border-color:#1a6fe0;color:#fff}small{opacity:.7
 
   oauth.post('/authorize', limits.authorize, (req, res) => {
     // CSRF: this site's own Origin, and the random value this browser was given with the page (a cookie another site cannot set or send).
-    const cookie = readCookie(req.headers.cookie, CONSENT_COOKIE) ?? '';
+    const opts = cookieOpts();
+    const cookie = readHostCookie(req.headers.cookie, CONSENT_COOKIE) ?? '';
     const sent = str(req.body?.csrf);
     if (req.headers.origin !== publicUrl() || !cookie || !sent || !secureEqual(cookie, sent)) {
       return page(res, 403, 'Cannot connect', '<h1>Cannot connect</h1><p>This request did not come from the PhotoScout consent page. Start again from the app.</p>');
     }
-    res.clearCookie(CONSENT_COOKIE, cookieOpts());
+    res.clearCookie(cookieName(CONSENT_COOKIE, opts.secure), opts);
     const checked = check(req.body ?? {});
     if (!checked.ok) return 'page' in checked ? page(res, 400, 'Cannot connect', `<h1>Cannot connect</h1><p>${esc(checked.page)}</p>`) : res.redirect(303, checked.redirect);
     const user = signedIn(req);

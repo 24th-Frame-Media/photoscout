@@ -17,7 +17,8 @@ export interface Interest {
  */
 export const DEFAULT_TERMS = [
   'events', "what's on", 'festival', 'markets', 'live music',
-  'car show', 'agricultural show', 'motorsport',
+  'car show', 'cars and coffee', 'agricultural show', 'motorsport',
+  'track day', 'rally', 'drift day',
 ];
 
 /** Phrases one area may spend per cycle, before search engines start to mind. */

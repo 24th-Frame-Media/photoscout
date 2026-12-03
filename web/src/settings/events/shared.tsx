@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Activity, AlertTriangle, Check, Clock, UiIcon, X } from '../../components/UiIcon.js';
 import { api, NotSetUp, Settings as SettingsType, SourceStatus } from './api.js';
 
 /** Newline, as a constant so the textarea handlers stay readable. */
@@ -69,7 +70,7 @@ export function SaveBar({ save, dirty, saved, busy, error, canRefresh = true }: 
     <div className="savebar">
       <button className="primary" onClick={() => void save()} disabled={busy || !dirty}>Save settings</button>
       {canRefresh && <button onClick={() => void save(true)} disabled={busy}>{busy ? 'Working…' : 'Save & refresh now'}</button>}
-      <span className="note">{error ? <span className="status-line error">{error}</span> : saved ? '✓ Saved' : dirty ? 'Unsaved changes.' : ''}</span>
+      <span className="note">{error ? <span className="status-line error">{error}</span> : saved ? <><UiIcon icon={Check} size={14} /> Saved</> : dirty ? 'Unsaved changes.' : ''}</span>
     </div>
   );
 }
@@ -77,10 +78,16 @@ export function SaveBar({ save, dirty, saved, busy, error, canRefresh = true }: 
 export function StatusLine({ status }: { status: SourceStatus | undefined }) {
   if (!status) return null;
   const icon =
-    status.state === 'ok' ? '●' : status.state === 'error' ? '✕' : status.state === 'missing_config' ? '!' : '○';
+    status.state === 'ok'
+      ? Activity
+      : status.state === 'error'
+        ? X
+        : status.state === 'missing_config'
+          ? AlertTriangle
+          : Clock;
   return (
     <div className={`status-line ${status.state}`}>
-      {icon} {status.message}
+      <UiIcon icon={icon} size={14} /> {status.message}
       {status.lastFetch && ` (${new Date(status.lastFetch).toLocaleString()})`}
     </div>
   );

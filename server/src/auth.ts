@@ -31,8 +31,13 @@ export interface SessionUser {
 const OPEN_ROUTES = [
   /^\/api\/auth\/status$/,
   /^\/api\/auth\/logout$/,
+  /^\/api\/auth\/(register|login)$/,
+  /^\/api\/auth\/email\/(start|verify)$/,
+  /^\/api\/auth\/mobile\/(login|register|email\/verify|refresh|logout)$/,
   /^\/api\/auth\/[a-z]+\/(start|callback)$/,
   /^\/api\/version$/,
+  /^\/api\/openapi\.json$/,
+  /^\/api\/docs(\/app\.js)?$/,
   // A share token is itself the credential; `/api/shares` (plural, managing
   // your own links) is a different, protected route.
   /^\/api\/share\//,
@@ -50,8 +55,10 @@ const OPEN_ROUTES = [
  */
 const ANONYMOUS_READS = [
   /^\/api\/(places|spots|routes)(\/[^/]+)?$/,
-  /^\/api\/spots\/[^/]+\/photos$/,
+  /^\/api\/spots\/[^/]+\/(photos|light|shoot-plan)$/,
   /^\/api\/photos\/[^/]+\/(file|thumb)$/,
+  // Pure astronomical lighting & bearing maths: computed locally, costs zero upstream requests.
+  /^\/api\/light(\/bearing)?$/,
   // Where the map opens. A visitor gets the same cut-down answer a member does.
   /^\/api\/settings$/,
   // Map layers with no parameters, answered from this server's own cache:
@@ -65,14 +72,8 @@ const ANONYMOUS_READS = [
   /^\/api\/community-events\/[^/]+\/rsvp$/,
   // A stored flyer; the route checks that its event is still on show.
   /^\/api\/flyer\/[^/]+\/[^/]+$/,
-  // A profile by handle, the public community events, and the pictures of a
-  // ride. The profile search (`/api/profiles` with no handle) is not here.
-  /^\/api\/profiles\/[^/]+$/,
+  // Public community events.
   /^\/api\/community-events(\/[^/]+)?$/,
-  /^\/api\/kit\/photos\/[^/]+\/(file|thumb)$/,
-  // The feed (scope=following is refused to a visitor by the handler: the query is not seen here) and a post's comments.
-  /^\/api\/feed$/,
-  /^\/api\/posts\/[^/]+\/comments$/,
   // The web bundles of the active plugins: the map loads them before anyone signs in.
   /^\/api\/plugins-web$/,
 ];
@@ -176,6 +177,14 @@ export function readCookie(header: string | undefined, name: string): string | u
   }
   return undefined;
 }
+
+/** Use `__Host-` only when cookies are Secure; browsers drop `__Host-` over plain HTTP. */
+export const cookieName = (hostName: string, secure: boolean): string =>
+  secure ? hostName : hostName.replace(/^__Host-/, '');
+
+/** Read a `__Host-` cookie or its non-prefixed HTTP fallback. */
+export const readHostCookie = (header: string | undefined, hostName: string): string | undefined =>
+  readCookie(header, hostName) ?? readCookie(header, hostName.replace(/^__Host-/, ''));
 
 export const SESSION_DAYS = 30;
 

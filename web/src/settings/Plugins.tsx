@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { Puzzle, UiIcon } from '../components/UiIcon.js';
 import { pluginsApi, type PluginList, type PluginLogEntry, type PluginStatus } from './pluginsApi.js';
 import {
   categoryLabel,
@@ -45,15 +46,15 @@ export default function Plugins() {
   if (!list) {
     return (
       <section>
-        <h2>🧩 Plugins</h2>
-        {loadError ? <p className="status-line error" role="alert">{loadError}</p> : <p className="hint">Loading…</p>}
+        <h2><UiIcon icon={Puzzle} size={18} /> Plugins</h2>
+        {loadError ? <p className="status-line error" role="alert">{loadError}</p> : <p className="hint">Loading</p>}
       </section>
     );
   }
 
   return (
     <section className="plugins">
-      <h2>🧩 Plugins</h2>
+      <h2><UiIcon icon={Puzzle} size={18} /> Plugins</h2>
       <p className="hint">
         Plugins add map layers, feeds and tools. A plugin has full access to PhotoScout, so install only the ones you trust.
       </p>
@@ -71,7 +72,7 @@ export default function Plugins() {
 
       {view === 'installed' &&
         (list.plugins.length === 0 ? (
-          <p className="hint">No plugins installed yet.</p>
+          <p className="hint">No plugins installed.</p>
         ) : (
           <ul className="plugins__list">
             {list.plugins.map((plugin) => (
@@ -195,7 +196,7 @@ function PluginCard({ plugin, onChange, onRemoved }: {
     <article className="plugins__card card" aria-label={plugin.name}>
       <div className="plugins__head">
         <div className="plugins__icon" aria-hidden="true">
-          {icon ? <img src={icon} alt="" /> : '🧩'}
+          {icon ? <img src={icon} alt="" /> : <UiIcon icon={Puzzle} size={20} />}
         </div>
         <div className="plugins__head-text">
           <div className="plugins__title">
@@ -299,7 +300,7 @@ function PluginLogs({ id, name }: { id: string; name: string }) {
   return (
     <div>
       <div className="plugins__actions mt-2">
-        <button type="button" disabled={loading} onClick={load}>{loading ? 'Loading…' : 'Refresh'}</button>
+        <button type="button" disabled={loading} onClick={load}>{loading ? 'Loading' : 'Refresh'}</button>
       </div>
       {error && <p className="status-line error" role="alert">{error}</p>}
       {logs && logs.length === 0 && <p className="hint">Nothing logged yet.</p>}

@@ -1,5 +1,5 @@
 import { extractEventsFromHtml } from './sources/jsonld.js';
-import { fetchFb, LoginWallError, parseEvent } from './sources/facebook.js';
+import { fetchFacebookEvent, LoginWallError } from './sources/facebook.js';
 import { crawlerBase } from './sources/crawler.js';
 import { assertPublicUrl, publicFetch, readCappedText } from './nethost.js';
 import { BROWSER_HEADERS } from './useragent.js';
@@ -268,12 +268,15 @@ async function viaCrawler(url: string, settings: Settings): Promise<ImportPrevie
 
 async function viaFacebook(url: string, id: string, settings: Settings): Promise<ImportPreview> {
   try {
-    const ev = parseEvent(await fetchFb(`https://www.facebook.com/events/${id}`, (settings.fbCookie ?? '').trim()), id);
+    const ev = await fetchFacebookEvent(`https://www.facebook.com/events/${id}`, settings);
     if (!ev) return { ok: false, url, candidates: [], message: 'Facebook has no upcoming date for that event, or it was cancelled.' };
     return { ok: true, url, message: 'Read the Facebook event.', candidates: [fromRaw(ev, 'facebook', url)] };
   } catch (err) {
     if (err instanceof LoginWallError) {
       return { ok: false, url, candidates: [], message: 'Facebook asked for a login. A cookie in the Facebook source settings may get past it.' };
+    }
+    if (/stealth browser|Chromium CDP|CDP WebSocket|CDP command/i.test((err as Error).message)) {
+      return { ok: false, url, candidates: [], message: `The Facebook stealth browser is not reachable. Start it, or check Settings → Events → Sources. (${(err as Error).message})` };
     }
     throw err;
   }

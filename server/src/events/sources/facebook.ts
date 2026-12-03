@@ -6,6 +6,7 @@ import { readCappedText } from '../nethost.js';
 // @ts-ignore - internal subpath, typed via the package's own .d.ts
 import * as fbParser from 'facebook-event-scraper/dist/utils/htmlParser.js';
 import { EventSourceAdapter, Location, RawEvent, Settings } from './types.js';
+import { scrapeFacebookEvents, scrapeSingleEvent } from './facebook/scraper.js';
 import { expandTopics, fbQuery, rotateQueries, topicsFor } from './topics.js';
 import { BROWSER_HEADERS, HONEST_HEADERS } from '../useragent.js';
 import { monthIndex } from '../shared/textWhen.js';
@@ -215,14 +216,42 @@ function parseFullEvent(html: string, id: string): RawEvent | null {
   };
 }
 
-export const facebook: EventSourceAdapter = {
-  name: 'facebook',
-  label: 'Facebook (unofficial)',
-  unofficial: true,
+/** The Chromium the stealth reader attaches to: a setting, then the env, then the compose default. */
+export function facebookBrowserUrl(settings: Settings): string {
+  return settings.fbBrowserUrl.trim() || process.env.FACEBOOK_CDP_URL?.trim() || 'http://127.0.0.1:9222';
+}
 
-  async fetchEvents(loc: Location, settings: Settings): Promise<RawEvent[]> {
-    const cookie = settings.fbCookie.trim();
+/**
+ * Discovery through a real Chromium signed in with the configured cookie.
+ *
+ * Facebook renders its event feed client-side and answers plain requests with
+ * a login wall, so the built-in reader drives the same CDP browser the
+ * stealth plugin used. One feed per refresh, as the plugin did: /events by
+ * default, /events/explore for local discovery, or a search for the area.
+ */
+async function stealthEvents(loc: Location, settings: Settings, cookie: string): Promise<RawEvent[]> {
+  if (!cookie) {
+    throw new Error('Set a Facebook cookie in Settings → Events → Sources. The stealth browser needs a signed-in session.');
+  }
+  const section = settings.fbSection;
+  const query = section === 'search'
+    ? (settings.fbSearchTerms.map((t) => t.trim()).find(Boolean) || `${loc.city} events`)
+    : loc.city;
+  try {
+    return await scrapeFacebookEvents({
+      browserUrl: facebookBrowserUrl(settings),
+      cookie,
+      section,
+      query,
+      scrollSteps: settings.fbScrollSteps,
+    });
+  } catch (err) {
+    throw new Error(`Facebook stealth browser: ${(err as Error).message}`);
+  }
+}
 
+/** The old plain-HTTP reader, kept for when the stealth browser is deliberately switched off. */
+async function httpEvents(loc: Location, settings: Settings, cookie: string): Promise<RawEvent[]> {
     // Build discovery URLs. Search terms default to "<city> events" — bare city
     // names return nothing from Facebook's search.
     const chosen = [...expandTopics(topicsFor(settings, loc.city), loc.city, fbQuery), ...settings.fbSearchTerms];
@@ -297,5 +326,33 @@ export const facebook: EventSourceAdapter = {
       throw new Error('Facebook blocked the event detail pages (login/checkpoint wall). Re-copy a fresh cookie in Settings.');
     }
     return events;
+}
+
+/**
+ * One Facebook event, read the way the source reads its feed: a real browser
+ * when stealth is on, the plain HTML parser when it is switched off.
+ */
+export async function fetchFacebookEvent(url: string, settings: Settings): Promise<RawEvent | null> {
+  const cookie = settings.fbCookie.trim();
+  const id = /\/events\/(\d{8,})/.exec(url)?.[1] ?? url;
+  if (settings.fbUseStealth !== false) {
+    const ev = await scrapeSingleEvent(facebookBrowserUrl(settings), url, cookie);
+    if (ev) return ev;
+  }
+  return parseEvent(await fetchFb(`https://www.facebook.com/events/${id}`, cookie), id);
+}
+
+export const facebook: EventSourceAdapter = {
+  name: 'facebook',
+  label: 'Facebook (stealth browser, unofficial)',
+  unofficial: true,
+
+  async fetchEvents(loc: Location, settings: Settings): Promise<RawEvent[]> {
+    const cookie = settings.fbCookie.trim();
+    if (settings.fbUseStealth !== false) {
+      return stealthEvents(loc, settings, cookie);
+    }
+    return httpEvents(loc, settings, cookie);
   },
+
 };

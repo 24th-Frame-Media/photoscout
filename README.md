@@ -6,17 +6,14 @@ A map of photography spots, the events worth shooting, and when the light works 
 
 ## What it does
 
-- **Spots and places.** Save spots (a point, a facing direction, a field of view, notes, photos, "good times") grouped into places with outlines. GPS is read from uploaded photos, then stripped before they're stored.
-- **Light on the map.** A time slider drives sun and moon position, golden and blue hour, terrain and building shadows, and sun/moon alignment with each spot's facing direction.
-- **Plan shoot.** Pick a spot and a date range, tick what you're after (golden light, open shade, alignment, clear sky, trains…), and get ranked time windows. Drill into a day's light, shade and weather, preview the view from the spot, or find the exact dates the sun lines up with a bearing on a small interactive map.
+- **API-first backend.** Full REST API with OpenAPI 3.1 schema (`/api/openapi.json`), self-hosted interactive API explorer (`/api/docs`), OAuth 2.0 (PKCE) for native iOS/Android & companion apps, and scoped Personal API Keys (`ps_live_...`, managed under Settings > Account).
+- **Spots and places.** First-class Spots directory (`/spots`) and map pins with facing direction, field of view, notes, photos, "good times", and places with outlines. GPS is read from uploaded photos, then stripped before they're stored.
+- **Light & time of day.** Astronomical sun and moon maths available both live on the map time slider and via the API (`/api/light`, `/api/light/bearing`, `/api/spots/:id/light`, `/api/spots/:id/shoot-plan`) — golden and blue hour, terrain and building shadows, and sun/moon alignment with each spot's facing direction.
+- **Plan shoot.** Pick a spot or rolling route and a date range, tick what you're after (golden light, open shade, alignment, clear sky, trains…), and get ranked time windows. Drill into a day's light, shade and weather, preview the view from the spot, or find the exact dates the sun lines up with a bearing.
 - **Live feeds.** Planes overhead (adsb.lol), NSW passenger trains and live traffic cameras (TfNSW, needs a key), a rail network layer with crowdsourced freight sightings, NSW RFS fire incidents, aurora (NOAA Kp), weather and rain radar, tides and swell, road quality from OpenStreetMap, Wikimedia Commons photos, and OpenStreetMap suggestions you can turn into spots.
-- **Events.** The events engine runs inside this server: it gathers upcoming events from the sources an admin switches on, places and culls them, and shows them on an Events page, a Calendar and a clustered map layer. Signed-in users keep their own shortlist, say they're going, invite each other and hide what they don't want, and can post their own meets and cruises (with a route to drive and a meeting point). Admins manage areas, sources, the crawler, AI models, notifications (Discord, Matrix) and busy-place density under Settings.
-- **Drive.** An in-car screen (`/drive`) with turn-by-turn directions to a searched, tapped or saved destination, or along a saved route. Heading-up map that follows you, speed, spoken prompts, rerouting, and the screen kept awake. Install PhotoScout to your home screen from the browser's menu and it opens like an app.
-- **Community.** A feed of check-ins, rides, gear and events (everyone's, or only people you follow), a short-lived public chat room, and a Kit page for your bio, cars and bikes, and camera gear. Reports and suggested spots go to a moderation queue for admins and moderators.
-- **Plugins.** Extra map layers, panels, Settings tabs, Drive alerts and background jobs that you install without changing the app. See [Plugins](#plugins).
-- **Import, export, share.** KML/KMZ, GPX, GeoJSON, CSV and Google Takeout in; GeoJSON, GPX or a zip with photos out. Share links, and syncing spots from other instances.
-- **Native mobile apps (Android & iOS).** Standalone native mobile apps with hardware-accelerated WebGL rendering, true background GPS tracking for Drive navigation, screen wake-lock, camera/gallery uploads, and instance switching. Built automatically with GitHub Actions — Android APKs are distributed directly (no Play Store) and iOS IPAs are built for free sideloading via AltStore, SideStore, or Sideloadly ($0 cost, no Apple Developer Account needed). See [Mobile Apps](docs/mobile.md).
-- **Accounts.** Sign in with Google or Discord; there are no passwords. The instance is private by default (everything needs a sign-in); an admin can allow public reads under Settings > Instance (or set `PUBLIC_READS`), and then anonymous visitors see public spots, places and routes, and the events. Signed-in contributors add and edit their own; moderators handle reports; admins manage everyone's, the users and the settings.
+- **Events.** First-class Events directory (`/events`), Calendar (`/calendar`), and clustered map layer with time-of-day light badges. Signed-in users keep their own shortlist, say they're going, invite each other and hide what they don't want, and can post their own meets and cruises. Admins manage areas, sources, the crawler, AI models, notifications (Discord, Matrix) and busy-place density under Settings.
+- **Rolling routes.** Saved sprint and circuit routes (`/api/routes`) with OSRM road snapping (`/api/route`) and sun-angle lighting telemetry for automotive rolling shots. Turn-by-turn Drive navigation has been removed in favour of dedicated driving apps (such as Convoyage).
+- **Accounts.** Sign in with a local username/email + password, passwordless email code/magic link (optional `RESEND_API_KEY` or `EMAIL_WEBHOOK_URL`, with console dev mode out of the box), or Google/Discord OAuth. The instance is private by default; an admin can allow public reads under Settings > Instance (or set `PUBLIC_READS`). Signed-in contributors add and edit their own spots, places, routes, and events; moderators handle spot suggestions and reports; admins manage everyone's, the users and the settings.
 
 ## Mobile Apps
 
@@ -42,6 +39,36 @@ The events shown are whatever the engine found for the demo area; they are other
 
 ## Run it
 
+### Docker Compose (whole stack)
+
+Needs Docker or Podman with Compose.
+
+```bash
+docker compose up -d --build
+```
+
+That starts four services:
+
+| Service | Purpose |
+|---|---|
+| `app` | PhotoScout API and built web app on `:3003`. |
+| `crawler` | Event crawler; private, reached by the app at `crawler:3002`. |
+| `chromium` | Headless Chromium for the Facebook reader; private, loopback `:9222`. |
+| `osrm` | Optional routing server for Drive and snapped routes. Disabled until you prepare `./osrm` (see [Driving directions](#driving-directions-osrm)). |
+
+Open http://localhost:3003 and set `PUBLIC_URL` to match the address people use. The compose file keeps two named volumes: `photoscout-data` (database and photos) and `crawler-data` (crawler frontier). Chromium keeps `chromium-profile`.
+
+```bash
+docker compose logs -f app       # follow logs
+docker compose up -d --build     # update after pulling new images
+docker compose down              # stop; data stays in the volumes
+docker compose down -v           # stop and delete the volumes (destructive)
+```
+
+The `chromium` service is built locally from `docker/chromium/Dockerfile`; `docker compose pull` cannot pull it. `docker compose up -d --build` builds it on first run. Chromium's DevTools port is published on `127.0.0.1:9222` only, so a host-side `npm run dev` can use the same browser.
+
+### Local development
+
 Needs Node 24.
 
 ```bash
@@ -51,15 +78,72 @@ npm run dev
 
 Open http://localhost:5174. The API runs on :3003 and Vite proxies `/api` to it. The instance is private, so you need a provider set up (below) to sign in. To look around without one, start it with `PUBLIC_READS=1`: the public map is then open, though adding anything still needs a sign-in.
 
-With Docker, using the published image:
+The Facebook source needs a Chromium with DevTools. Either start the compose browser (it publishes `127.0.0.1:9222`):
 
 ```bash
-docker compose pull && docker compose up -d
+docker compose up -d chromium
 ```
 
-Then open http://localhost:3003 (set `PUBLIC_URL` to match, see below). The compose file also starts the event crawler and an OSRM routing server (see Driving directions).
+or run Chromium yourself. On NixOS:
+
+```bash
+mkdir -p ~/.cache/photoscout-chromium
+
+nix shell nixpkgs#chromium -c chromium \
+  --headless=new \
+  --remote-debugging-port=9222 \
+  --remote-debugging-address=127.0.0.1 \
+  --user-data-dir="$HOME/.cache/photoscout-chromium" \
+  --disable-dev-shm-usage
+```
+
+Check it with `curl http://127.0.0.1:9222/json/version`. The app defaults to that endpoint. Without a browser only the Facebook source fails; everything else keeps working. Turn off "stealth browser" in Settings → Events → Sources → Facebook to use the old HTML reader.
 
 > :3003 in dev serves the last `npm run build` of the web app, not your working copy. Use :5174 while developing.
+
+### NixOS module
+
+`nix/photoscout.nix` runs the published app and crawler images as Podman containers and starts a headless Chromium from nixpkgs for Facebook. Import it from `configuration.nix`:
+
+```nix
+imports = [ ./nix/photoscout.nix ];
+
+services.photoscout = {
+  enable = true;
+  publicUrl = "https://photoscout.example";
+  adminIds = "discord:1234";
+  openFirewall = true;
+  environmentFile = "/etc/photoscout.env";
+};
+```
+
+`/etc/photoscout.env` holds secrets and provider keys, one `KEY=value` per line. The module passes it to both containers, so the same file can carry `GOOGLE_CLIENT_SECRET`, `DISCORD_CLIENT_SECRET` and API keys. The Facebook cookie is different: set it in Settings → Events → Sources → Facebook, where it is stored in the database, not read from the environment. Keep the env file out of the Nix store.
+
+Defaults: app `:3003`, crawler `:3002`, Chromium `:9222`; namespaced Podman volumes `photoscout-data` and `photoscout-crawler-data`; `services.photoscout.chromium.enable = true`. Useful options:
+
+```nix
+services.photoscout = {
+  crawler.enable = false;                 # run the crawler elsewhere
+  chromium.enable = false;                # use FACEBOOK_CDP_URL elsewhere
+  chromium.sandbox = false;               # only if Chromium cannot use userns
+  environment.FACEBOOK_CDP_URL = "http://127.0.0.1:9222";
+  environment.TZ = "Australia/Sydney";
+};
+```
+
+OSRM is not started by the module. Point `OSRM_URL` at your own server through `environment`, or leave it unset for the public demo (development only).
+
+### Facebook events
+
+Facebook renders its event feed client-side and answers a plain request with a login wall, so PhotoScout reads it through a real Chromium signed in with your cookie.
+
+1. Open Facebook in a browser → DevTools (F12) → Application → Cookies → `facebook.com`.
+2. Copy `c_user` and `xs` as `c_user=…; xs=…`.
+3. Put that string in Settings → Events → Sources → Facebook. It is stored in the database and never read back to the page.
+4. Leave the endpoint empty to use `FACEBOOK_CDP_URL` (`http://chromium:9222` in Compose, `http://127.0.0.1:9222` on a host), or set it under the same settings.
+
+This violates Meta's terms of service and can break at any time. Use a throwaway account if you do it at all.
+
 
 ### Signing in
 
@@ -78,6 +162,7 @@ A plugin is a zip with a `plugin.json` and a server half, a web half, or both. I
 
 - **Registry.** The default is [kapsikkum/photoscout-plugins](https://github.com/kapsikkum/photoscout-plugins); `PLUGIN_REGISTRY_URL` points a fresh instance somewhere else.
 - **Bundled.** Radio Garden (a radio panel with stations on the map) ships with the app and is installed at startup. An admin can disable or uninstall it.
+- **Facebook.** The stealth Facebook reader is built into core under Settings → Events → Sources. The old [photoscout-plugin-facebook](https://github.com/kapsikkum/photoscout-plugin-facebook) plugin is archived; do not install it on current versions or it will register a second Facebook source.
 - **Waze police and hazards.** Not part of core. It lives in [kapsikkum/photoscout-plugin-waze](https://github.com/kapsikkum/photoscout-plugin-waze) and is listed in the registry. Installed, it adds the Police & hazards layer, a police heatmap and Drive warnings. Its reports come from an Android emulator bridge you host yourself: see the plugin repository's `harvester/README.md` and `npm run waze:setup`.
 - **Writing one.** [docs/plugins/authoring.md](docs/plugins/authoring.md) walks through it, with a starter in `docs/plugins/template` and the contract in `packages/plugin-sdk`. `npm run plugin:validate -- plugins/<name>` checks a manifest and `npm run plugin:build -- plugins/<name>` makes the zip.
 - **Safe mode.** `PHOTOSCOUT_SAFE_MODE=1` starts the server without running any plugin, for when one misbehaves.

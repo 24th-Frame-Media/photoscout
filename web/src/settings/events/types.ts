@@ -12,9 +12,9 @@ export interface SourceStatus {
   pluginName?: string;
 }
 
-/** What a model service is used for: listings, flyers, the chat bot. */
-export type LlmRole = 'text' | 'vision' | 'chat';
-export type ProviderId = 'ollama' | 'openai' | 'anthropic' | 'gemini';
+/** What a model service is used for: decisions (Jev/System One), listings, flyers, the chat bot. */
+export type LlmRole = 'decision' | 'text' | 'vision' | 'chat';
+export type ProviderId = 'ollama' | 'openrouter' | 'opencode' | 'systemone' | 'openai' | 'anthropic' | 'gemini';
 /** Which service takes the next request when several can do the same job. */
 export type LlmStrategy = 'least_busy' | 'round_robin' | 'random';
 
@@ -38,6 +38,9 @@ export interface LlmService {
   thinking: boolean;
 }
 
+/** How Stage 2 external decision services interact with Stage 1 Local ONNX. */
+export type DecisionMode = 'escalate' | 'override' | 'shadow' | 'off';
+
 export interface Settings {
   city: string;
   lat: number | null;
@@ -56,6 +59,10 @@ export interface Settings {
   fbCookie: string | null;
   fbSearchTerms: string[];
   fbPages: string[];
+  fbBrowserUrl: string;
+  fbSection: 'events' | 'explore' | 'search';
+  fbScrollSteps: number;
+  fbUseStealth: boolean;
   webSearchTerms: string[];
   webSearchDisabledEngines?: string[];
   eventTopics: string[];
@@ -75,6 +82,11 @@ export interface Settings {
    * grants the open reads — never a write, never this settings object.
    */
   corsOrigins: string[];
+  onnxModel?: string;
+  onnxUncertainLow?: number;
+  onnxUncertainHigh?: number;
+  onnxCategoryMinConf?: number;
+  decisionMode?: DecisionMode;
   llmEnabled: boolean;
   /** The model services for listings, flyers and chat. Empty means the legacy Ollama fields are used. */
   llmServices: LlmService[];
@@ -232,9 +244,131 @@ export interface LlmStatus {
   availableJobs: { key: string; label: string; hint: string }[];
   /** The flyer pass, which shares the server and the model list. */
   vision: { enabled: boolean; model: string; modelInstalled: boolean; backlog: number; read: number };
+  /** System One decision models (vet, classify, photo-score). */
+  decision?: { configured: boolean; model: string; reachable: boolean; problem: string };
   strategy: LlmStrategy;
   /** Every service, with whether it answers. */
   services: LlmServiceStatus[];
+}
+
+export interface DecisionTestAnswer {
+  type: 'noul' | 'choice' | 'score';
+  probability?: number;
+  value?: boolean;
+  choice?: string;
+  probabilities?: Record<string, number>;
+  score?: number;
+  normalized?: number;
+  confidence?: number;
+}
+
+export interface OnnxDecisionTestResult {
+  ok: boolean;
+  model?: string;
+  answers?: Record<string, DecisionTestAnswer>;
+  uncertain?: boolean;
+  latencyMs?: number;
+  error?: string;
+}
+
+export interface DecisionTestResponse {
+  ok: boolean;
+  model?: string;
+  answers?: Record<string, DecisionTestAnswer>;
+  latencyMs?: number;
+  error?: string;
+  message?: string;
+  onnx?: OnnxDecisionTestResult;
+}
+
+export interface OnnxModelMetrics {
+  is_event_f1?: number;
+  isEventF1?: number;
+  not_event_f1?: number;
+  notEventF1?: number;
+  category_f1?: number;
+  categoryF1?: number;
+  photo_mae?: number;
+  photoMae?: number;
+  [key: string]: number | undefined;
+}
+
+export interface OnnxModelSummary {
+  id: string;
+  name?: string;
+  backbone?: string;
+  quantization?: string;
+  sizeMb?: number;
+  sizeBytes?: number;
+  trainedAt?: string;
+  active?: boolean;
+  loaded?: boolean;
+  valid?: boolean;
+  error?: string;
+  path?: string;
+  metrics?: OnnxModelMetrics;
+}
+
+export interface OnnxModelsResponse {
+  ok?: boolean;
+  dir?: string;
+  activeModel?: string | null;
+  loadedModel?: string | null;
+  runtimeReady?: boolean;
+  problem?: string;
+  models: OnnxModelSummary[];
+  stats?: {
+    total?: number;
+    scored?: number;
+    uncertain?: number;
+    avgLatencyMs?: number | null;
+  };
+}
+
+export interface OnnxDatasetStats {
+  totalEvents: number;
+  onnxScored: number;
+  uncertainCount: number;
+  manualApproved: number;
+  manualRejected: number;
+  llmVetted?: number;
+  llmRejected?: number;
+  disagreements: number;
+  avgLatencyMs?: number | null;
+  categories?: Record<string, number>;
+  warnings?: string[];
+  lowNegatives?: boolean;
+  readyForTraining?: boolean;
+}
+
+export interface OnnxExportResponse {
+  ok: boolean;
+  path?: string;
+  file?: string;
+  total?: number;
+  counts?: {
+    train?: number;
+    val?: number;
+    test?: number;
+    positives?: number;
+    negatives?: number;
+    bootstrapNegatives?: number;
+  };
+  splits?: { train: number; val: number; test: number };
+  message?: string;
+  error?: string;
+}
+
+export interface OnnxRunResponse {
+  ok: boolean;
+  processed?: number;
+  scored?: number;
+  uncertain?: number;
+  errors?: number;
+  avgLatencyMs?: number;
+  model?: string;
+  message?: string;
+  error?: string;
 }
 
 export interface LlmQueueItem {
@@ -248,7 +382,17 @@ export interface LlmQueueItem {
   vettedAt?: string;
   vetNote?: string;
   status: 'waiting' | 'accepted' | 'rejected' | 'failed' | 'enriched';
+  onnx_model?: string | null;
+  onnx_is_event_prob?: number | null;
+  onnx_not_event_reason?: string | null;
+  onnx_category?: string | null;
+  onnx_category_conf?: number | null;
+  onnx_photo_score?: number | null;
+  onnx_uncertain?: boolean | number | null;
+  onnx_latency_ms?: number | null;
 }
+
+export type LlmQueueRow = LlmQueueItem;
 
 export interface LlmQueueResponse {
   queue: LlmQueueItem[];
@@ -592,25 +736,52 @@ export interface EventMember {
   parent: boolean;
 }
 
-/** An event as the engine holds it: the parts the admin edit, merge and archive screens need. */
+/** An event as the engine holds it: the parts the admin review, edit, merge and archive screens need. */
 export interface AdminEvent {
   group: string;
   title: string;
+  rawTitle?: string;
   description: string;
+  rawDescription?: string;
   startTime: string;
+  endTime?: string | null;
   venueName: string;
   address: string;
-  category: string;
-  priceText: string;
+  locality?: string;
+  place?: string;
+  area?: string;
+  lat?: number | null;
+  lng?: number | null;
   imageUrl: string;
+  images?: string[];
+  category: string;
+  vehicles?: string[];
+  disciplines?: string[];
+  priceText: string;
+  isOnline?: boolean;
+  dateOnly?: boolean;
   photoScore: number;
+  starred?: boolean;
   hidden: boolean;
+  firstSeenAt?: string | null;
+  shownAt?: string | null;
+  notEvent?: string;
+  pending?: boolean;
+  unvetted?: boolean;
+  manualVet?: '' | 'approved' | 'rejected';
+  manualVetReason?: string;
+  culled?: string | null;
   manual: boolean;
+  sources?: { source: string; url: string }[];
   members: EventMember[];
+  note?: string;
+  enriched?: Record<string, 'model' | 'flyer'>;
   /** The fields a person has changed by hand. */
   edited: string[];
 }
 
+export type ReviewDecision = 'approved' | 'rejected' | 'clear';
+
 /** What an edit may change; null puts back what the sources, the flyer or the model said. */
-export type EventEdit = Partial<Record<'title' | 'description' | 'startTime' | 'venueName' | 'address' | 'category' | 'priceText' | 'imageUrl', string | null>>
+export type EventEdit = Partial<Record<'title' | 'description' | 'startTime' | 'endTime' | 'venueName' | 'address' | 'category' | 'priceText' | 'imageUrl', string | null>>
   & { photoScore?: number | null };

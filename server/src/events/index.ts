@@ -5,7 +5,7 @@ import { startAreas } from './areas.js';
 import { mergeSecrets, redactSettings } from './secrets.js';
 import { flyerRelative, isSafeFlyerPath } from './flyers.js';
 import { store } from './flyerStore.js';
-import { bumpEventsVersion, editGroup, EditError, eventsVersion, getMergedEvent, getMergedEvents, mergeGroups, setGroupFlag, setMergeParent, toListItem, unmergeGroup } from './events.js';
+import { bumpEventsVersion, editGroup, EditError, eventsVersion, getMergedEvent, getMergedEvents, mergeGroups, revetGroup, reviewGroup, setGroupFlag, setMergeParent, toListItem, unmergeGroup } from './events.js';
 import { filterEvents, paginate, parseEventQuery, QueryError } from './query.js';
 import { geocode } from './geocode.js';
 import { buildIcs } from './ics.js';
@@ -21,13 +21,19 @@ import { listAreas, renderArea, venueHistory, venueReadings } from './density/pi
 import { pickAreas } from './density/areas.js';
 import { getDensityStatus } from './densityRefresh.js';
 import { clearEnrichment, getLlmStatus } from './enrich/pipeline.js';
+import { buildDecisionQuestions, sampleDecisionProbe } from './enrich/decision.js';
 import { clearVision } from './enrich/visionPipeline.js';
-import { LLM_STRATEGIES } from './llm/types.js';
+import { decide, decideOnService } from './llm/router.js';
+import { allServices, servicesFor } from './llm/services.js';
+import { LLM_STRATEGIES, LlmError, type DecisionQuestion } from './llm/types.js';
 import { ENRICH_JOBS } from './enrich/schema.js';
+import { clearOnnxCache, listOnnxModels, OnnxModelNotFoundError, runOnnxPass, scoreEventWithOnnx } from './onnx/runner.js';
+import { DISAGREEMENT_SQL, exportOnnxDataset, getOnnxDatasetStats } from './onnx/dataset.js';
 import { tasks } from './tasks/tasks.js';
 import { runDueTasksOnStartup, startScheduler } from './tasks/scheduler.js';
-import { DEFAULT_SETTINGS, Settings } from './sources/types.js';
+import { DEFAULT_SETTINGS, sanitizeOnnxSettings, Settings } from './sources/types.js';
 import { ALL_CATEGORIES, EVENT_TOPICS } from './sources/topics.js';
+import { CATEGORY_TREE } from './categories.js';
 import { versionInfo } from './version.js';
 
 /**
@@ -68,6 +74,10 @@ app.put('/api/settings', (req, res) => {
   for (const key of ['eventbriteOrganizerIds', 'fbSearchTerms', 'fbPages', 'icalFeeds', 'eventTopics', 'eventAreas', 'excludedCategories', 'midnightspecStates', 'tasksDisabled', 'llmJobs', 'llmServices', 'corsOrigins', 'crawlerUrls', 'notifyTargets'] as const) {
     if (!Array.isArray(next[key])) (next as unknown as Record<string, unknown>)[key] = DEFAULT_SETTINGS[key];
   }
+  next.fbBrowserUrl = typeof next.fbBrowserUrl === 'string' ? next.fbBrowserUrl.trim().slice(0, 300) : '';
+  next.fbSection = (['events', 'explore', 'search'] as const).includes(next.fbSection) ? next.fbSection : 'events';
+  next.fbScrollSteps = Math.min(20, Math.max(1, Math.round(Number(next.fbScrollSteps) || 6)));
+  next.fbUseStealth = next.fbUseStealth !== false;
   const bot = (next.matrixBot && typeof next.matrixBot === 'object' ? next.matrixBot : {}) as Partial<Settings['matrixBot']>;
   next.matrixBot = {
     enabled: bot.enabled === true,
@@ -87,6 +97,7 @@ app.put('/api/settings', (req, res) => {
   next.llmStrategy = (LLM_STRATEGIES as readonly string[]).includes(String(next.llmStrategy))
     ? next.llmStrategy
     : 'least_busy';
+  Object.assign(next, sanitizeOnnxSettings(next));
   saveSettings(next);
   // Area/city/category changes reshuffle place, area and culled on every
   // event, so the cached list has to be recomputed, not just re-served.
@@ -112,7 +123,7 @@ app.get('/api/version', (_req, res) => {
 
 app.get('/api/topics', (_req, res) => {
   // Every category an event can be filed under, for excluding some in Settings.
-  res.json({ topics: EVENT_TOPICS, categories: ALL_CATEGORIES });
+  res.json({ topics: EVENT_TOPICS, categories: ALL_CATEGORIES, categoryTree: CATEGORY_TREE });
 });
 
 /**
@@ -161,9 +172,10 @@ app.get('/api/geocode', async (req, res) => {
  * missed anything pays for the headers only.
  */
 app.get('/api/events', (req, res) => {
+  const { includeRaw, ...queryParams } = (req.query ?? {}) as Record<string, unknown>;
   let query;
   try {
-    query = parseEventQuery(req.query as Record<string, unknown>);
+    query = parseEventQuery(queryParams);
   } catch (err) {
     if (err instanceof QueryError) return res.status(400).json({ error: err.message });
     throw err;
@@ -177,6 +189,10 @@ app.get('/api/events', (req, res) => {
   const found = filterEvents(getMergedEvents({ archived: query.archived }), query);
   const { page, total } = paginate(found, query);
   res.set('X-Total-Count', String(total));
+  // Admin review UI passes includeRaw=1 to inspect raw scraped vs AI/edited fields side by side.
+  if (includeRaw === '1') {
+    return res.json(page);
+  }
   // Slimmed for the list: rawTitle/rawDescription and full member detail are
   // only there for the detail view, which fetches them via GET /api/events/:group.
   res.json(page.map(toListItem));
@@ -205,6 +221,36 @@ app.get('/api/events/:group', (req, res) => {
   const event = getMergedEvent(req.params.group);
   if (!event) return res.status(404).json({ error: `Unknown event: ${req.params.group}` });
   res.json(event);
+});
+
+app.post('/api/events/:group/review', (req, res) => {
+  const body = (req.body ?? {}) as { decision?: unknown; reason?: unknown };
+  const decision = body.decision;
+  if (decision !== 'approved' && decision !== 'rejected' && decision !== 'clear') {
+    return res.status(400).json({ error: 'decision must be approved, rejected, or clear' });
+  }
+  const reason = typeof body.reason === 'string' ? body.reason : '';
+  try {
+    const event = reviewGroup(req.params.group, decision, reason);
+    res.json({ ok: true, event });
+  } catch (err) {
+    if (err instanceof EditError) {
+      return res.status(/^Unknown event/.test(err.message) ? 404 : 400).json({ error: err.message });
+    }
+    throw err;
+  }
+});
+
+app.post('/api/events/:group/revet', (req, res) => {
+  try {
+    const result = revetGroup(req.params.group);
+    res.json({ ok: true, ...result, event: getMergedEvent(req.params.group) ?? null });
+  } catch (err) {
+    if (err instanceof EditError) {
+      return res.status(/^Unknown event/.test(err.message) ? 404 : 400).json({ error: err.message });
+    }
+    throw err;
+  }
 });
 
 app.post('/api/archive', (_req, res) => {
@@ -382,6 +428,103 @@ app.get('/api/llm/status', async (_req, res) => {
 });
 
 /**
+ * Evaluate structured System One decision questions against the configured
+ * decision pool or one specific saved service (`serviceId`). Pass `{ sample: true }`
+ * to run the built-in event vetting/classification/photo-appeal probe.
+ */
+app.post('/api/llm/decide', async (req, res) => {
+  const body = (req.body ?? {}) as {
+    sample?: boolean;
+    serviceId?: string;
+    model?: string;
+    state?: unknown;
+    questions?: Record<string, DecisionQuestion>;
+    timeoutMs?: number;
+    includeOnnx?: boolean;
+  };
+  const timeoutMs = Math.min(60_000, Math.max(1_000, Number(body.timeoutMs) || 20_000));
+  const serviceId = typeof body.serviceId === 'string' ? body.serviceId.trim() : '';
+  const isOnnxTarget = serviceId === 'onnx';
+  const includeOnnx = body.includeOnnx === true;
+
+  const rawQuestions =
+    body.questions && typeof body.questions === 'object' && !Array.isArray(body.questions)
+      ? body.questions
+      : {};
+  const defaultQuestions =
+    Object.keys(rawQuestions).length > 0
+      ? rawQuestions
+      : isOnnxTarget || includeOnnx
+        ? buildDecisionQuestions(['vet', 'classify', 'score'])
+        : {};
+
+  const request = body.sample
+    ? sampleDecisionProbe(timeoutMs)
+    : {
+        state: body.state,
+        questions: defaultQuestions,
+        timeoutMs,
+      };
+  if (request.state === undefined || (!isOnnxTarget && Object.keys(request.questions).length === 0)) {
+    return res.status(400).json({ ok: false, error: 'Provide state and at least one question, or set sample: true' });
+  }
+  const started = Date.now();
+  const settings = getSettings();
+  const modelOverride = typeof body.model === 'string' ? body.model.trim() || undefined : undefined;
+
+  try {
+    if (isOnnxTarget) {
+      const onnx = await scoreEventWithOnnx(request.state as string | Record<string, unknown>, settings, modelOverride);
+      return res.json({
+        ok: true,
+        model: onnx.model,
+        answers: onnx.answers,
+        onnx,
+        latencyMs: Date.now() - started,
+      });
+    }
+
+    let onnx: unknown;
+    if (includeOnnx) {
+      try {
+        onnx = await scoreEventWithOnnx(request.state as string | Record<string, unknown>, settings);
+      } catch (err) {
+        onnx = { error: (err as Error).message };
+      }
+    }
+
+    let result;
+    if (serviceId) {
+      const target = allServices(settings).find((s) => s.id === serviceId);
+      if (!target) return res.status(404).json({ ok: false, error: 'Unknown model service — save your changes first' });
+      result = await decideOnService(target, request);
+    } else if (includeOnnx && servicesFor('decision', settings).length === 0 && onnx && !(onnx as { error?: string }).error) {
+      const onnxOk = onnx as Awaited<ReturnType<typeof scoreEventWithOnnx>>;
+      return res.json({
+        ok: true,
+        model: onnxOk.model,
+        answers: onnxOk.answers,
+        onnx: onnxOk,
+        latencyMs: Date.now() - started,
+      });
+    } else {
+      result = await decide(request, { model: modelOverride }, settings);
+    }
+
+    res.json({
+      ok: true,
+      ...result,
+      ...(includeOnnx ? { onnx } : {}),
+      latencyMs: Date.now() - started,
+    });
+  } catch (err) {
+    const status = err instanceof OnnxModelNotFoundError ? 404 : 502;
+    const message = err instanceof LlmError ? err.message : (err as Error).message;
+    res.status(status).json({ ok: false, error: message, latencyMs: Date.now() - started });
+  }
+});
+
+/**
  * Events currently queued for checking or recently vetted by the model.
  *
  * Lets Settings display the raw events in the database waiting for inference,
@@ -393,16 +536,27 @@ app.get('/api/llm/queue', (req, res) => {
 
   let sql = `
     SELECT e.id, e.title, e.start_time, e.source, e.venue_name, e.address, e.url, e.last_seen_at,
-           e.llm_vet_note, e.llm_vetted_at, x.ok AS enrichment_ok, x.enriched_at,
+           e.llm_vet_note, e.llm_vetted_at, e.llm_category, e.llm_photo_score,
+           e.manual_vet, e.manual_vet_reason, e.edit_category,
+           x.ok AS enrichment_ok, x.enriched_at,
+           o.model AS onnx_model, o.is_event_prob AS onnx_is_event_prob,
+           o.not_event_reason AS onnx_not_event_reason, o.category AS onnx_category,
+           o.category_conf AS onnx_category_conf, o.photo_score AS onnx_photo_score,
+           o.uncertain AS onnx_uncertain, o.latency_ms AS onnx_latency_ms, o.ran_at AS onnx_ran_at,
+           CASE WHEN ${DISAGREEMENT_SQL} THEN 1 ELSE 0 END AS disagreed,
            CASE
              WHEN e.llm_vetted_at != '' AND e.llm_vet_note != '' THEN 'rejected'
              WHEN e.llm_vetted_at != '' THEN 'accepted'
              WHEN x.ok = 0 THEN 'failed'
              WHEN x.ok = 1 THEN 'enriched'
+             WHEN o.uncertain = 1 THEN 'uncertain'
+             WHEN o.event_id IS NOT NULL AND o.is_event_prob < 0.5 THEN 'onnx_rejected'
+             WHEN o.event_id IS NOT NULL THEN 'onnx_accepted'
              ELSE 'waiting'
            END AS status
     FROM events e
     LEFT JOIN event_enrichment x ON x.event_id = e.id
+    LEFT JOIN event_onnx o ON o.event_id = CAST(e.id AS TEXT)
     WHERE e.archived = 0
   `;
 
@@ -410,6 +564,10 @@ app.get('/api/llm/queue', (req, res) => {
     sql += ` AND (e.llm_vetted_at = '' OR e.llm_vetted_at IS NULL) AND (x.ok IS NULL OR x.ok = 0)`;
   } else if (filter === 'vetted') {
     sql += ` AND (e.llm_vetted_at != '' OR x.ok = 1)`;
+  } else if (filter === 'uncertain') {
+    sql += ` AND o.uncertain = 1`;
+  } else if (filter === 'disagreed') {
+    sql += ` AND ${DISAGREEMENT_SQL}`;
   }
 
   sql += ` ORDER BY e.id DESC LIMIT ?`;
@@ -430,6 +588,24 @@ app.get('/api/llm/queue', (req, res) => {
       url: r.url,
       vettedAt: r.llm_vetted_at,
       vetNote: r.llm_vet_note,
+      llmCategory: r.llm_category,
+      llmPhotoScore: r.llm_photo_score ?? null,
+      manualVet: r.manual_vet,
+      manualVetReason: r.manual_vet_reason,
+      disagreed: Boolean(r.disagreed),
+      onnx: r.onnx_model != null
+        ? {
+            model: r.onnx_model,
+            isEventProb: r.onnx_is_event_prob,
+            notEventReason: r.onnx_not_event_reason,
+            category: r.onnx_category,
+            categoryConf: r.onnx_category_conf,
+            photoScore: r.onnx_photo_score,
+            uncertain: Boolean(r.onnx_uncertain),
+            latencyMs: r.onnx_latency_ms,
+            ranAt: r.onnx_ran_at,
+          }
+        : null,
       status: r.status,
     })),
     totalWaiting,
@@ -445,6 +621,40 @@ app.post('/api/llm/reset', (_req, res) => {
 
 app.post('/api/vision/reset', (_req, res) => {
   res.json({ ok: true, cleared: clearVision() });
+});
+
+// --- local ONNX front-door --------------------------------------------------
+
+app.get('/api/onnx/models', (_req, res) => {
+  res.json(listOnnxModels(getSettings().onnxModel));
+});
+
+app.get('/api/onnx/dataset', (_req, res) => {
+  res.json(getOnnxDatasetStats(db));
+});
+
+app.post('/api/onnx/export', (req, res) => {
+  const body = (req.body ?? {}) as { bootstrapNegatives?: unknown };
+  res.json(exportOnnxDataset(db, { bootstrapNegatives: body.bootstrapNegatives === true }));
+});
+
+app.post('/api/onnx/reload', (_req, res) => {
+  const cleared = clearOnnxCache();
+  res.json({ ok: true, cleared, ...listOnnxModels(getSettings().onnxModel) });
+});
+
+app.post('/api/onnx/run', async (req, res) => {
+  const body = (req.body ?? {}) as { force?: unknown; limit?: unknown };
+  const force = body.force === true;
+  const rawLimit = Number(body.limit);
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(5000, Math.floor(rawLimit)) : undefined;
+  try {
+    const result = await runOnnxPass(db, getSettings(), { force, limit });
+    if (result.scored > 0) bumpEventsVersion();
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
 });
 
 // --- tasks ------------------------------------------------------------------

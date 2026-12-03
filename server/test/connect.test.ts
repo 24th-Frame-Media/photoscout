@@ -75,7 +75,7 @@ test('code + PKCE happy path: consent, code, tokens, then the API acts as the us
   assert.equal(back.searchParams.get('state'), 'st1');
   const code = back.searchParams.get('code')!;
   // Only the hash is kept.
-  assert.equal(db.handle.prepare('SELECT COUNT(*) AS n FROM oauth_codes WHERE code_hash = ?').get(code).n, 0);
+  assert.equal((db.handle.prepare('SELECT COUNT(*) AS n FROM oauth_codes WHERE code_hash = ?').get(code) as { n: number }).n, 0);
   const res = await token({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: p.verifier });
   assert.equal(res.status, 200);
   assert.equal(res.json.token_type, 'Bearer');
@@ -83,7 +83,7 @@ test('code + PKCE happy path: consent, code, tokens, then the API acts as the us
   assert.equal(res.json.scope, 'events:read spots:read');
   assert.equal(res.headers.get('cache-control'), 'no-store');
   for (const t of [res.json.access_token, res.json.refresh_token]) {
-    assert.equal(db.handle.prepare('SELECT COUNT(*) AS n FROM oauth_tokens WHERE token_hash = ?').get(t).n, 0, 'not stored in the clear');
+    assert.equal((db.handle.prepare('SELECT COUNT(*) AS n FROM oauth_tokens WHERE token_hash = ?').get(t) as { n: number }).n, 0, 'not stored in the clear');
   }
   assert.equal((await as(res.json.access_token, 'GET', '/api/events')).status, 200);
   assert.equal((await as(res.json.access_token, 'GET', '/api/spots')).status, 200);
@@ -201,20 +201,18 @@ test('scopes: a token reaches only the routes its scopes map to; anything else i
   assert.match(noSpots.headers.get('www-authenticate') ?? '', /insufficient_scope/);
   assert.equal((await as(eventsOnly.access_token, 'GET', '/api/routes')).status, 403);
   assert.equal((await as(eventsOnly.access_token, 'PUT', '/api/events/x/state', { starred: true })).status, 403, 'read does not allow rsvp');
-  assert.equal((await as(eventsOnly.access_token, 'POST', '/api/checkins', { lat: 1, lng: 1, placeName: 'x' })).status, 403);
+  assert.equal((await as(eventsOnly.access_token, 'POST', '/api/spots', { name: 'x', lat: 1, lng: 1 })).status, 403);
 
-  const all = await connect(alice, 'events:read events:rsvp spots:read checkins:write feed:write routes:read');
+  const all = await connect(alice, 'events:read events:rsvp spots:read routes:read');
   for (const [method, url] of [
     ['GET', '/api/auth/status'], ['PATCH', '/api/auth/me'], ['GET', '/api/users'], ['GET', '/api/settings'], ['GET', '/api/calendar-link'], ['POST', '/api/calendar-link'],
-    ['POST', '/api/spots'], ['DELETE', '/api/spots/x'], ['POST', '/api/routes'], ['GET', '/api/kit/rides'], ['POST', '/api/kit/rides'], ['GET', '/api/spots/x/nearby'],
-    ['POST', '/api/spots/x/photos'], ['GET', '/api/connected-apps'], ['DELETE', '/api/connected-apps/x'], ['POST', '/api/auth/logout'], ['GET', '/api/profiles/alice'],
+    ['POST', '/api/spots'], ['DELETE', '/api/spots/x'], ['POST', '/api/routes'], ['GET', '/api/spots/x/nearby'],
+    ['POST', '/api/spots/x/photos'], ['GET', '/api/connected-apps'], ['DELETE', '/api/connected-apps/x'], ['POST', '/api/auth/logout'], ['GET', '/api/api-keys'],
   ] as const) {
     assert.equal((await as(all.access_token, method, url, method === 'GET' ? undefined : {})).status, 403, `${method} ${url}`);
   }
   assert.equal((await as(all.access_token, 'GET', '/api/events/')).status, 200, 'a trailing slash is the same route');
   assert.equal((await as(all.access_token, 'GET', '/api/routes')).status, 200);
-  assert.equal((await as(all.access_token, 'GET', '/api/feed')).status, 200);
-  assert.equal((await as(all.access_token, 'POST', '/api/checkins', { lat: -33.4, lng: 149.6, placeName: 'Lookout' })).status, 201);
   assert.equal((await as(all.access_token, 'GET', '/api/community-events')).status, 200);
   // Bad tokens are 401, and the cookie is not a fallback.
   assert.equal((await anon('GET', '/api/events', undefined, bearer('psat_nope'))).status, 401);
@@ -226,8 +224,8 @@ test('a bearer request acts as that user: visibility, and writes without an Orig
   const mk = async (visibility: string) => (await alice('POST', '/api/spots', { name: `S ${visibility}`, lat: -33.1, lng: 149.1, visibility })).json.id;
   const privateId = await mk('private');
   const publicId = await mk('public');
-  const a = await connect(alice, 'spots:read checkins:write');
-  const b = await connect(bob, 'spots:read checkins:write');
+  const a = await connect(alice, 'spots:read spots:write');
+  const b = await connect(bob, 'spots:read spots:write');
   const names = async (t: string) => (await as(t, 'GET', '/api/spots')).json.features?.map((f: any) => f.properties?.name) ?? (await as(t, 'GET', '/api/spots')).json.map((s: any) => s.name);
   assert.ok((await names(a.access_token)).includes('S private'), 'owner sees their private spot');
   assert.ok(!(await names(b.access_token)).includes('S private'), 'someone else does not');
@@ -236,8 +234,8 @@ test('a bearer request acts as that user: visibility, and writes without an Orig
   assert.equal((await as(b.access_token, 'GET', `/api/spots/${publicId}`)).status, 200);
   // The Origin check is for cookies; a bearer write passes with a foreign Origin, while the same cookie write does not.
   const foreign = { Origin: 'https://evil.test' };
-  assert.equal((await anon('POST', '/api/checkins', { spotId: publicId }, { ...bearer(a.access_token), ...foreign })).status, 201);
-  assert.equal((await alice('POST', '/api/checkins', { spotId: publicId }, foreign)).status, 403);
+  assert.equal((await anon('POST', '/api/spots', { name: 'OAuth Spot', lat: -33.2, lng: 149.2, visibility: 'public' }, { ...bearer(a.access_token), ...foreign })).status, 201);
+  assert.equal((await alice('POST', '/api/spots', { name: 'Cookie Spot', lat: -33.2, lng: 149.2, visibility: 'public' }, foreign)).status, 403);
   // Even with the cookie in hand a bearer request is the token's user, not the cookie's.
   const both = await alice('GET', `/api/spots/${privateId}`, undefined, bearer(b.access_token));
   assert.equal(both.status, 404, 'bob\'s token, alice\'s cookie: bob');
@@ -344,7 +342,7 @@ test('a suspended user\'s tokens stop working and a reinstated one gets none bac
   const gt = await connect(gus);
   assert.equal((await admin('DELETE', `/api/users/${await idOf(gus)}`)).status, 200);
   assert.equal((await as(gt.access_token, 'GET', '/api/events')).status, 401);
-  assert.equal(db.handle.prepare('SELECT COUNT(*) AS n FROM oauth_grants WHERE user_id NOT IN (SELECT id FROM users)').get().n, 0);
+  assert.equal((db.handle.prepare('SELECT COUNT(*) AS n FROM oauth_grants WHERE user_id NOT IN (SELECT id FROM users)').get() as { n: number }).n, 0);
 });
 
 test('the endpoints are rate limited', async () => {

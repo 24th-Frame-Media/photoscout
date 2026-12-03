@@ -33,14 +33,14 @@ import { isForChildren } from './children.js';
  * regex here was checked against titles that have actually turned up.
  */
 const KEYWORDS: [RegExp, number][] = [
-  // Motorsport, which had no vocabulary at all before.
-  [/\b(supercars?|v8s?|touring cars?|formula|grand prix)\b/i, 30],
-  [/\b(speedway|drag ?(racing|strip)|hill ?climb|khanacross|autocross|motocross|rallycross)\b/i, 30],
-  [/\b(track ?day|test (and|&) tune|race ?(day|meeting|weekend)|enduro|endurance)\b/i, 25],
-  [/\b(rodeo|races?|racing|marathon|triathlon|regatta)\b/i, 25],
-  // Cars and bikes as objects, not as a race.
-  [/\b(car|auto|motor|truck|tractor|bike|motorcycle)s? ?(show|meet|display|muster|run|cruise)\b/i, 30],
-  [/\b(cars? (and|&) coffee|cruise-?in|swap meet|show ?(and|&) ?shine|burnout)\b/i, 30],
+  // Motorsport & vehicle action vocabulary.
+  [/\b(supercars?|v8s?|touring cars?|formula|grand prix|sprintcars?|targa)\b/i, 30],
+  [/\b(speedway|drag ?(racing|strip)|roll racing|hill ?climb|khanacross|motorkhana|autocross|gymkhana|motocross|supercross|supermoto|rallycross|rallysprint|(?:tarmac|gravel|forest|classic) rally)\b/i, 30],
+  [/\b(track ?day|drift(?:ing)?(?: ?day| ?practice| ?matsuri)?|matsuri|time attack|superlap|supersprint|happy laps|skid ?pan|test (?:and|&) tune|race ?(day|meeting|weekend)|enduro|endurance)\b/i, 25],
+  [/\b(rodeo|races?|racing|marathon|triathlon|regatta|karting|go-?karts?|4x4|4wd|off-?road|rock crawl\w*)\b/i, 25],
+  // Cars, bikes, trucks and classics as display subjects.
+  [/\b(car|auto|motor|truck|tractor|bike|motorcycle|ute|4x4|jdm|hot rod|muscle car)s? ?(show|meet|display|muster|run|cruise)\b/i, 30],
+  [/\b(cars? (?:and|&) coffee|bikes? (?:and|&) coffee|cruise-?in|swap meet|show ?(?:and|&|'n'|n) ?shine|concours|burnout)\b/i, 30],
   // Everything else, largely as it was.
   [/\b(festivals?|fest)\b/i, 30],
   [/\b(parades?|processions?)\b/i, 35],

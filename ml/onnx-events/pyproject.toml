@@ -1,0 +1,25 @@
+[project]
+name = "photoscout-onnx-events"
+version = "0.1.0"
+description = "Isolated ONNX decision model training, dataset export, and GLiNER benchmark toolkit for PhotoScout events"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "transformers",
+    "onnx",
+    "onnxruntime",
+    "scikit-learn",
+    "numpy",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+gliner = ["gliner"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

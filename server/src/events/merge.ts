@@ -71,17 +71,28 @@ export interface EventRow {
   edit_title: string;
   edit_description: string;
   edit_start_time: string;
+  edit_end_time: string;
   edit_venue_name: string;
   edit_address: string;
   edit_category: string;
   edit_price_text: string;
   edit_image_url: string;
   edit_photo_score: number | null;
+  manual_vet?: string;
+  manual_vet_reason?: string;
+  onnx_model?: string | null;
+  onnx_is_event_prob?: number | null;
+  onnx_not_event_reason?: string | null;
+  onnx_category?: string | null;
+  onnx_category_conf?: number | null;
+  onnx_photo_score?: number | null;
+  onnx_uncertain?: number | null;
+  onnx_ran_at?: number | null;
 }
 
 /** The fields edit mode can override, as they are named on the wire. */
 export const EDITABLE_FIELDS = [
-  'title', 'description', 'startTime', 'venueName', 'address',
+  'title', 'description', 'startTime', 'endTime', 'venueName', 'address',
   'category', 'priceText', 'photoScore', 'imageUrl',
 ] as const;
 
@@ -127,11 +138,11 @@ export function parseEditPatch(patch: Record<string, unknown>): ParsedEdit[] {
     if (raw !== null && typeof raw !== 'string') throw new EditError(`${field} must be text`);
     let value = raw === null ? '' : raw.trim();
 
-    if (field === 'startTime' && value) {
+    if ((field === 'startTime' || field === 'endTime') && value) {
       // Stored as the same UTC instant as every other time, so sorting, the
       // past-grace window and the calendar feed keep working on it unchanged.
       const at = new Date(value);
-      if (Number.isNaN(at.getTime())) throw new EditError('startTime is not a date');
+      if (Number.isNaN(at.getTime())) throw new EditError(`${field} is not a date`);
       value = at.toISOString();
     }
     if (field === 'imageUrl' && value && !/^https?:\/\//i.test(value)) {
@@ -201,6 +212,7 @@ export interface ChosenFields {
   rawTitle: string;
   description: string;
   startTime: string;
+  endTime: string;
   venueName: string;
   address: string;
   category: string;
@@ -363,7 +375,8 @@ export function chooseFields(given: EventRow[]): ChosenFields {
   // a blend, so the number shown is part heuristic either way. See schema.ts —
   // the keyword score is deterministic and tuned on listings that have actually
   // turned up here, and the model has judgement about the ones it never sees.
-  if (members.some((m) => m.llm_photo_score != null)) enriched.photoScore = 'model';
+  const hasLlmScore = members.some((m) => m.llm_photo_score != null);
+  if (hasLlmScore || members.some((m) => m.onnx_photo_score != null)) enriched.photoScore = 'model';
 
   const editedScore = members.map((m) => m.edit_photo_score).find((v) => v != null);
   if (editedScore != null) edited.push('photoScore');
@@ -390,6 +403,10 @@ export function chooseFields(given: EventRow[]): ChosenFields {
     // only machine-readable one, and consensusStart in events.ts settles it
     // across members. An edit simply replaces the answer.
     startTime: overridden('startTime', (r) => r.edit_start_time) ?? '',
+    // End is usually the listing's own, and an edit replaces it for the same
+    // reason as the start: a source that filled in a guessed 9-to-12 window
+    // is wrong at both ends, not just the one.
+    endTime: overridden('endTime', (r) => r.edit_end_time) ?? '',
     venueName:
       overridden('venueName', (r) => r.edit_venue_name) ??
       fillBlankFrom(membersForVenue, 'venueName', (r) => r.venue_name, ['flyer', (r) => wholeName(r.vision_venue_name)], ['model', (r) => r.llm_venue_name]),
@@ -398,13 +415,27 @@ export function chooseFields(given: EventRow[]): ChosenFields {
       fillBlank('address', (r) => r.address, ['flyer', (r) => r.vision_address], ['model', (r) => r.llm_address]),
     category:
       overridden('category', (r) => r.edit_category) ??
-      preferLlm('category', (r) => r.llm_category, () => str((r) => r.category)),
+      preferLlm('category', (r) => r.llm_category, () =>
+        preferLlm('category', (r) => {
+          const guess = (r.onnx_category ?? '').trim();
+          // The local model's fallback is "Event" with low confidence on most
+          // things it has not really classified. It must not overwrite a
+          // source that said "Motorsport" or "Markets".
+          return guess && guess.toLowerCase() !== 'event' ? guess : '';
+        }, () => str((r) => r.category))
+      ),
     priceText:
       overridden('priceText', (r) => r.edit_price_text) ??
       fillBlank('priceText', (r) => r.price_text, ['flyer', (r) => r.vision_price_text], ['model', (r) => r.llm_price_text]),
     photoScore:
       editedScore ??
-      (forChildren ? 0 : Math.max(...members.map((m) => blendPhotoScore(m.photo_score, m.llm_photo_score)))),
+      (forChildren
+        ? 0
+        : Math.max(
+            ...members.map((m) =>
+              blendPhotoScore(m.photo_score, hasLlmScore ? m.llm_photo_score : (m.onnx_photo_score ?? null))
+            )
+          )),
     imageUrl: overridden('imageUrl', (r) => r.edit_image_url),
     rawDescription: longest,
     note,

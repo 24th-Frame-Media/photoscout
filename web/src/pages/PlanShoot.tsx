@@ -16,6 +16,7 @@ import { milkyWayWindows } from '../map/galaxy.js';
 import { MAP_CENTRE_KEY } from './MapPage.js';
 import SunBearingPlanner from '../components/SunBearingPlanner.js';
 import { routePlanAnchor } from '../map/routeGeometry.js';
+import { Moon, Plane as PlaneIcon, Sun, UiIcon } from '../components/UiIcon.js';
 
 const ALIGN_BONUS_H = 12;
 const CROWD_LOOKUP_CAP = 50; // ponytail: one Event Scout lookup per spot; fine at personal-app scale, cap avoids hammering it on a big radius
@@ -424,7 +425,7 @@ export default function PlanShoot() {
           <label htmlFor="plan-spot-select">Target</label>
           <div className="plan__spotselect">
             <select id="plan-spot-select" value={routeId ? `route:${routeId}` : plan ? `spot:${plan.id}` : ''} onChange={(e) => { const [kind, id] = e.target.value.split(':'); set(kind === 'route' ? { route: id, spot: null, at: null } : { spot: id, route: null, at: null }); }} aria-label="Target">
-              {!plan && <option value="">{spots ? 'No spots' : 'Loading…'}</option>}
+              {!plan && <option value="">{spots ? 'No spots' : 'Loading'}</option>}
               {plan && !routeId && !rows.some((r) => r.spot.id === plan.id) && <option value={`spot:${plan.id}`}>{plan.name}</option>}
               {rows.map((r) => <option key={r.spot.id} value={`spot:${r.spot.id}`}>{r.spot.name} · {r.km.toFixed(0)} km</option>)}
               {routes.map((r) => <option key={r.id} value={`route:${r.id}`}>{r.name} · route</option>)}
@@ -478,7 +479,7 @@ export default function PlanShoot() {
                       <td><Link to={`/?spot=${r.spot.id}`}>{r.spot.name}</Link></td>
                       <td>{r.km.toFixed(1)} km</td>
                       <td>{r.good ? `${PHASE_LABEL[r.good.phase]} · ${when(r.good.start)}–${hhmm(r.good.end)}` : '—'}</td>
-                      <td>{r.align ? `${r.align.body === 'sun' ? '☀' : '☾'} ${when(r.align.start)} · ${Math.round(r.align.azimuth)}°` : '—'}</td>
+                      <td>{r.align ? <><UiIcon icon={r.align.body === 'sun' ? Sun : Moon} size={14} /> {when(r.align.start)} · {Math.round(r.align.azimuth)}°</> : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -506,7 +507,7 @@ export default function PlanShoot() {
       </fieldset>
 
       {error && <p className="status-line error">{error}</p>}
-      {!spots && !error && <p className="hint">Loading…</p>}
+      {!spots && !error && <p className="hint">Loading</p>}
 
       <nav className="tabs no-print" role="tablist">
         {TABS.map((t) => <button key={t.key} role="tab" aria-selected={tab === t.key} className={`tab${tab === t.key ? ' active' : ''}`} onClick={() => set({ tab: t.key })}>{t.label}</button>)}
@@ -517,7 +518,7 @@ export default function PlanShoot() {
 
         {plan && tab === 'rec' && (
           <section>
-            {!shadeReady ? <p className="hint">Working out sun and shade…</p> : recs.length === 0
+            {!shadeReady ? <p className="hint">Calculating sun and shade</p> : recs.length === 0
               ? <div className="empty">Nothing in these {days} days matches enough of what you picked. Try fewer criteria or more days.</div>
               : (
                 <ol className="recs">
@@ -530,7 +531,21 @@ export default function PlanShoot() {
                       </button>
                       <p className="rec__why">{r.reasons.join(' · ') || 'Partial match'}</p>
                       {r.misses.length > 0 && <p className="hint rec__miss">Missing: {r.misses.join(', ')}</p>}
-                      <p className="hint"><span style={{ color: CONF_COLOR[r.confidence] }}>●</span> {r.confidence} confidence · {r.confidenceNote}</p>
+                      <p className="hint">
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            display: 'inline-block',
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            backgroundColor: CONF_COLOR[r.confidence],
+                            verticalAlign: 'middle',
+                            marginRight: 5,
+                          }}
+                        />
+                        {r.confidence} confidence · {r.confidenceNote}
+                      </p>
                     </li>
                   ))}
                 </ol>
@@ -570,16 +585,16 @@ export default function PlanShoot() {
             <ViewPreview lat={plan.lat} lng={plan.lng} facingDeg={plan.facingDeg} fovDeg={plan.fovDeg} time={focus} />
             <h3>Light</h3>
             <DayStrip lat={plan.lat} lng={plan.lng} time={focus} sunriseBadge={sunriseBadge} sunsetBadge={sunsetBadge} />
-            {!shadeReady ? <p className="hint">Working out sun and shade…</p> : <LightStrip steps={daySteps} day={focusDay} />}
+            {!shadeReady ? <p className="hint">Calculating sun and shade</p> : <LightStrip steps={daySteps} day={focusDay} />}
             {sunLeavesLine && <p className="hint">{sunLeavesLine}</p>}
             <p className="hint">
-              <span style={{ color: LIGHT_COLOR.sun }}>■</span> sun <span style={{ color: LIGHT_COLOR.shade }}>■</span> shade (terrain{terrain ? '' : ' unavailable'}, buildings{buildings === 'loading' ? '…' : buildings ? '' : ' unavailable'}) ·
+              <span style={{ color: LIGHT_COLOR.sun }}>■</span> sun <span style={{ color: LIGHT_COLOR.shade }}>■</span> shade (terrain{terrain ? '' : ' unavailable'}, buildings{buildings === 'loading' ? ' (loading)' : buildings ? '' : ' unavailable'}) ·
               best: <span style={{ color: WINDOW_COLOR['golden-sun'] }}>■</span> golden on spot <span style={{ color: WINDOW_COLOR['even-shade'] }}>■</span> open shade
             </p>
             {buildings === null && <p className="hint">Building footprints couldn't be loaded{buildingsErr ? `: ${buildingsErr}` : ''}. Shade is from terrain only.</p>}
             <h3>Weather</h3>
             {hourly ? <><WeatherStrip hourly={hourly} day={focusDay} /><p className="hint">Shading = cloud cover · blue bar = rain chance · number = wind km/h</p></>
-              : <p className="hint">{weather === 'loading' ? 'Loading forecast…' : 'Weather unavailable.'}</p>}
+              : <p className="hint">{weather === 'loading' ? 'Loading forecast' : 'Weather unavailable.'}</p>}
             {marineLine && <p className="hint plan__marine">{marineLine}</p>}
             {dayPasses.length > 0 && (
               <>
@@ -602,7 +617,7 @@ export default function PlanShoot() {
         {plan && tab === 'trains' && (
           <section>
             <h3>Trains</h3>
-            {!passes ? <p className="hint">Loading timetable…</p> : !passes.configured ? <p className="hint">Train timetables aren't configured (Settings → TfNSW key).</p>
+            {!passes ? <p className="hint">Loading timetable</p> : !passes.configured ? <p className="hint">Train timetables aren't configured (Settings → TfNSW key).</p>
               : trainPasses.length === 0 ? <p className="hint">No timetabled trains pass within 2 km in this range{Number.isFinite(railKm) ? ` (nearest rail ${railKm.toFixed(1)} km)` : ''}.</p>
               : (
                 <table className="triptable">
@@ -614,9 +629,9 @@ export default function PlanShoot() {
               )}
             <h3>Planes overhead now</h3>
             <p className="hint">Live traffic only: there's no data source for future or typical overhead traffic.</p>
-            {planes === null ? <p className="hint">Loading…</p> : planes === 'error' ? <p className="hint">Plane feed unavailable.</p> : planes.length === 0
+            {planes === null ? <p className="hint">Loading</p> : planes === 'error' ? <p className="hint">Plane feed unavailable.</p> : planes.length === 0
               ? <p className="hint">No planes within {OVERHEAD_KM} km right now.</p>
-              : <ul className="plainlist">{planes.map(({ p, km }) => <li key={p.hex}>✈ {p.flight?.trim() || p.hex} · {km.toFixed(1)} km · {p.alt_baro != null ? `${p.alt_baro} ft` : 'alt ?'}</li>)}</ul>}
+              : <ul className="plainlist">{planes.map(({ p, km }) => <li key={p.hex}><UiIcon icon={PlaneIcon} size={14} /> {p.flight?.trim() || p.hex} · {km.toFixed(1)} km · {p.alt_baro != null ? `${p.alt_baro} ft` : 'alt ?'}</li>)}</ul>}
             <button type="button" onClick={loadPlanes}>Refresh planes</button>
           </section>
         )}

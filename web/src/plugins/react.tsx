@@ -3,6 +3,7 @@ import { logActivity } from '../activity.js';
 import type { Category } from '../map/legend.js';
 import type { SidePanelProps, ViewSpec } from './api.js';
 import { pluginRegistry, type LegendItem, type PluginRegistry, type RegistrySnapshot } from './registry.js';
+import { UiIcon, X } from '../components/UiIcon.js';
 
 /** The registry's snapshot, re-rendering when a plugin contributes or a toggle flips. */
 export function usePluginRegistry(registry: PluginRegistry = pluginRegistry): RegistrySnapshot {
@@ -108,7 +109,7 @@ export function PluginSidePanel({ sheetSize, onToggleSheet }: { sheetSize: 'peek
       <button type="button" className="panel__handle" aria-label={sheetSize === 'half' ? 'Collapse panel' : 'Expand panel'} aria-expanded={sheetSize === 'half'} onClick={onToggleSheet}>
         <span className="panel__grab" aria-hidden="true" />
       </button>
-      <button type="button" className="panel__close" onClick={close} title="Close" aria-label="Close">✕</button>
+      <button type="button" className="panel__close" onClick={close} title="Close" aria-label="Close"><UiIcon icon={X} size={16} /></button>
       <PluginView key={open.id} pluginId={open.pluginId} view={open.view} props={props} />
     </aside>
   );

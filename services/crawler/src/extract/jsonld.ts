@@ -3,6 +3,8 @@ import { isWorthKeeping, parseEnd, parseWhen } from '../shared/when.js';
 import { fixPlaceholderToday } from '../shared/textWhen.js';
 import { isEventType } from '../shared/eventTypes.js';
 import { tidyFind } from '../tidy.js';
+import { linksWithTextFrom } from './links.js';
+import { sameSite } from '../urls.js';
 
 /**
  * schema.org/Event out of a page's JSON-LD.
@@ -182,6 +184,49 @@ function imageOf(node: Record<string, unknown>): string | undefined {
 export const findKey = (url: string, title: string, startTime: string): string =>
   `${url}#${title.toLowerCase()}|${startTime}`;
 
+/** Letters and digits only, so a link's casing and punctuation do not matter. */
+function plain(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * The event's own page, when the structured data left its url out.
+ *
+ * A calendar's JSON-LD often names each event but not its link; the page does
+ * link it, by title. Falling back to the calendar itself made every listing on
+ * it arrive as an event with the same URL, which is how one calendar became
+ * dozens of duplicate rows.
+ */
+function linkedEventUrl(title: string, pageUrl: string, links: { url: string; text: string }[]): string | undefined {
+  const wanted = plain(title);
+  if (wanted.length < 4) return undefined;
+  for (const link of links) {
+    if (link.url === pageUrl || !sameSite(link.url, pageUrl)) continue;
+    const text = plain(link.text);
+    if (text.length < 4) continue;
+    if (text === wanted || text.startsWith(wanted.slice(0, 48)) || (text.length >= 12 && wanted.includes(text))) {
+      return link.url;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether the page published an event with a readable date at all, including
+ * one already past. A page like that has said when its event is; scraping its
+ * prose afterwards would only find some other event in a sidebar.
+ */
+export function hasDatedEvent(html: string): boolean {
+  for (const block of jsonLdBlocks(html)) {
+    for (const node of collectEvents(block)) {
+      const title = str(node.name) ?? str(node.headline);
+      const startRaw = str(node.startDate) ?? str(node.doorTime);
+      if (title && startRaw && parseWhen(str(node.startDate), str(node.doorTime))) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Events from one fetched page.
  *
@@ -192,6 +237,7 @@ export const findKey = (url: string, title: string, startTime: string): string =
 export function eventsFromHtml(html: string, pageUrl: string, foundAt = new Date()): CrawledEvent[] {
   const out: CrawledEvent[] = [];
   const seen = new Set<string>();
+  const links = linksWithTextFrom(html, pageUrl);
 
   for (const block of jsonLdBlocks(html)) {
     for (const node of collectEvents(block)) {
@@ -217,14 +263,15 @@ export function eventsFromHtml(html: string, pageUrl: string, foundAt = new Date
       const rawUrl = str(node.url);
       // A relative node.url (some sites emit "/events/foo" rather than a full
       // link) has to be resolved against the page it was found on, or it ends
-      // up stored as a link nothing can follow.
+      // up stored as a link nothing can follow. With no url at all, the page's
+      // own link for this title is better than the calendar's address.
       const url = rawUrl ? (() => {
         try {
           return new URL(rawUrl, pageUrl).href;
         } catch {
           return pageUrl;
         }
-      })() : pageUrl;
+      })() : (linkedEventUrl(eventTitle, pageUrl, links) ?? pageUrl);
 
       // One event per title+start on a page. Calendars routinely emit the same
       // event twice, once in @graph and once inline.

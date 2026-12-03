@@ -18,7 +18,7 @@ function row(over: Partial<EventRow> = {}): EventRow {
     llm_description: '', llm_category: '', llm_venue_name: '', llm_address: '',
     llm_price_text: '', llm_photo_score: null,
     vision_venue_name: '', vision_address: '', vision_price_text: '', vision_note: '',
-    edit_title: '', edit_description: '', edit_start_time: '', edit_venue_name: '',
+    edit_title: '', edit_description: '', edit_start_time: '', edit_end_time: '', edit_venue_name: '',
     edit_address: '', edit_category: '', edit_price_text: '', edit_image_url: '',
     edit_photo_score: null,
     llm_title: '', llm_vet_note: '', llm_vetted_at: '', manual_parent: 0,
@@ -83,6 +83,20 @@ test('editing a field clears its AI marker', () => {
   assert.equal(after.category, 'Motorsport');
   assert.equal(after.enriched.category, undefined, 'no longer the model’s answer');
   assert.deepEqual(after.edited, ['category']);
+});
+
+test('a hand edit can correct a guessed start and end together', () => {
+  const chosen = chooseFields([
+    row({
+      start_time: '2026-12-05T22:00:00.000Z',
+      end_time: '2026-12-06T01:00:00.000Z',
+      edit_start_time: '2026-12-05T21:00:00.000Z',
+      edit_end_time: '2026-12-06T00:00:00.000Z',
+    }),
+  ]);
+  assert.equal(chosen.startTime, '2026-12-05T21:00:00.000Z');
+  assert.equal(chosen.endTime, '2026-12-06T00:00:00.000Z');
+  assert.deepEqual(chosen.edited, ['startTime', 'endTime']);
 });
 
 test('clearing an edit puts back what would have been shown', () => {
@@ -170,7 +184,7 @@ test('every editable field can actually be sent', () => {
     const value =
       field === 'photoScore' ? 50
       : field === 'imageUrl' ? 'https://x.test/a.jpg'
-      : field === 'startTime' ? '2026-10-08T11:00:00+11:00'
+      : field === 'startTime' || field === 'endTime' ? '2026-10-08T11:00:00+11:00'
       : 'something';
     assert.deepEqual(parseEditPatch({ [field]: value }).map((e) => e.field), [field]);
   }

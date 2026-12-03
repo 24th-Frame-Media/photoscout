@@ -78,6 +78,21 @@ export function cleanDescription(description: string | undefined): string {
     .trim();
 }
 
+/** Calendar-plugin and cookie-banner furniture that is not part of an event. */
+const DESCRIPTION_JUNK = /^(skip to content|skip to main content|0 events? found\.?|subscribe to calendar|google calendar|icalendar|outlook 365|outlook live|export (?:outlook )?\.ics file|secret link)$/i;
+
+/** cleanDescription, minus the page furniture a scraper picked up along the way. */
+export function cleanEventText(text: string | undefined): string {
+  const cleaned = cleanDescription(text);
+  if (!cleaned) return '';
+  return cleaned
+    .split('\n')
+    .filter((line) => !DESCRIPTION_JUNK.test(line.trim()))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /**
  * One line of text — a title, a venue, a price — as plain text: entities
  * decoded, tags and emoji-only clutter left to cleanDescription, runs of space

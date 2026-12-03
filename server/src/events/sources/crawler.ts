@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { bumpEventsVersion, getMergedEvents, MergedEvent } from '../events.js';
-import { fetchFb, parseEvent } from './facebook.js';
+import { fetchFacebookEvent } from './facebook.js';
 import { expandTopics, rotateQueries, topicsFor } from './topics.js';
 import { EventSourceAdapter, Location, MissingConfigError, RawEvent, Settings } from './types.js';
 import { ollamaUrl, servicesFor } from '../llm/services.js';
@@ -106,6 +106,35 @@ export function crawlerConfigFrom(settings: Settings): CrawlerConfig {
 }
 
 /**
+ * Up to `limit` venue names in one area, from events the app already knows.
+ *
+ * A town's venues are where its events actually are, and a search for the
+ * venue's name finds its what's-on page far more reliably than another generic
+ * "events Bathurst". Names are deduped case-insensitively and kept short.
+ */
+export function areaVenueTerms(
+  events: { area: string; venueName: string }[],
+  city: string,
+  limit = 8
+): string[] {
+  const wanted = city.trim().toLowerCase();
+  if (!wanted) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const ev of events) {
+    if (ev.area.trim().toLowerCase() !== wanted) continue;
+    const name = ev.venueName.trim();
+    if (!name || name.length > 90) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(`${name} events`);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
  * Tell the crawler what to look for.
  *
  * Called when settings are saved, at startup, and before every fetch, so a
@@ -121,8 +150,20 @@ export async function syncCrawler(settings: Settings): Promise<{ ok: boolean; me
   if (!base) return { ok: false, message: 'no crawler address' };
   const off = settings.enabledSources?.crawler === false;
   const config = crawlerConfigFrom(settings);
+  let interests = config.interests;
+  if (!off && interests.length > 0) {
+    try {
+      const known = getMergedEvents();
+      interests = interests.map((i) => ({
+        ...i,
+        terms: [...new Set([...i.terms, ...areaVenueTerms(known, i.city)])],
+      }));
+    } catch {
+      // A cold or busy database is no reason to send the crawler nothing.
+    }
+  }
   const body: CrawlerConfig = {
-    interests: off ? [] : config.interests,
+    interests: off ? [] : interests,
     seeds: off ? [] : config.seeds,
     ...crawlerModel(settings),
   };
@@ -172,7 +213,7 @@ async function facebookFromCrawler(base: string, loc: Location, settings: Settin
     if (!seen || Date.now() - seen.at > FB_REUSE_MS) {
       let event: RawEvent | null = null;
       try {
-        event = parseEvent(await fetchFb(`https://www.facebook.com/events/${id}`, (settings.fbCookie ?? '').trim()), id);
+        event = await fetchFacebookEvent(`https://www.facebook.com/events/${id}`, settings);
       } catch {
         // Private, deleted, or behind a login wall: expected, and not worth a failure.
       }

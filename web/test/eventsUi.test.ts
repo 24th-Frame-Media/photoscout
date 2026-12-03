@@ -1,10 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HttpError, type EventItem } from '../src/api.js';
+import { type EventItem } from '../src/api.js';
 import { dateBadge, eventPath, findLinks, findSocials, hostOf, mapLink, openKeyOf, safeHref, timingOf } from '../src/events.js';
 import { moreAttendees, MAX_AVATARS, myRsvpOf, nextRsvp, optimisticRsvp, rollbackRsvp, rsvpFromServer, rsvpOptions, rsvpStep, withMe } from '../src/rsvp.js';
-import { inviteError, RATE_LIMIT_MESSAGE, shareUrl } from '../src/components/InvitePanel.js';
-import { invitePath, inviteWhen } from '../src/components/InvitesInbox.js';
 import { countsText } from '../src/components/Rsvp.js';
 
 // Wednesday 9 January 2030, noon, local time.
@@ -177,28 +175,4 @@ test('countsText: what is zero is left out, and a community event has no "intere
   assert.equal(countsText(event('a', { going: 0, interested: 4 })), '4 interested');
   assert.equal(countsText(event('a')), '');
   assert.equal(countsText(event('b', { community: true, going: 2, interested: 5 })), '2 going');
-});
-
-// --- invites ---
-
-test('inviteError: the rate limit has its own words, anything else says what the server said', () => {
-  assert.equal(inviteError(new HttpError('Too many', 429)), RATE_LIMIT_MESSAGE);
-  assert.ok(RATE_LIMIT_MESSAGE.startsWith("You've sent a lot of invites"));
-  assert.equal(inviteError(new HttpError('No such user', 404)), 'No such user');
-  assert.equal(inviteError(new Error('')), 'Could not send the invite');
-});
-
-test('shareUrl and invitePath: both point at the same address for the same event', () => {
-  assert.equal(shareUrl(event('abc'), 'https://ps.example'), 'https://ps.example/events/abc');
-  assert.equal(shareUrl(event('community:u1', { community: true, communityId: 'u1' }), 'https://ps.example'), 'https://ps.example/events/c/u1');
-  assert.equal(invitePath({ kind: 'event', ref: 'abc' }), '/events/abc');
-  assert.equal(invitePath({ kind: 'community', ref: 'u1' }), '/events/c/u1');
-});
-
-test('inviteWhen: the viewer\'s own clock, and nothing for a date that is not one', () => {
-  const text = inviteWhen(at(18, 19));
-  assert.ok(text.includes('·'));
-  assert.ok(text.includes('18'));
-  assert.equal(inviteWhen(''), '');
-  assert.equal(inviteWhen(null), '');
 });

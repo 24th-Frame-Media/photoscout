@@ -57,6 +57,21 @@ function realDay(year: number, month: number, day: number): Date | null {
   return at.getFullYear() === year && at.getMonth() === month && at.getDate() === day ? at : null;
 }
 
+/**
+ * The day an event page's own URL names, when it carries one.
+ *
+ * Plenty of CMSs put the date in the slug: `/event/foo/2026-04-12/`. A page's
+ * prose often omits the year ("Saturday 11 April"), and read against today
+ * that rolls to next year — a listing that was already past comes back as a
+ * future one. Anchoring on the URL's date keeps the year the page was written
+ * for; the start is then dropped by the usual past check if it really is old.
+ */
+export function dateInUrl(url: string): Date | null {
+  const m = /\/(20\d\d)-(\d\d)-(\d\d)(?:\/|$)/.exec(url);
+  if (!m) return null;
+  return realDay(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
 function clock(text: string): { hour: number; minute: number } | null {
   const m = CLOCK.exec(text);
   if (!m) return null;
@@ -82,20 +97,50 @@ export function whenFromText(caption: string, from: Date | null, now = new Date(
   const posted = from ?? now;
   const postedDay = new Date(posted.getFullYear(), posted.getMonth(), posted.getDate());
   const nineMonths = 270 * 86400000;
+  const found = candidates(caption);
 
-  for (const c of candidates(caption)) {
-    let at = realDay(c.year ?? postedDay.getFullYear(), c.month, c.day);
+  // A year the text spells out also fixes the year of dates it leaves bare.
+  // "March 14 @ 12:00 pm ... Saturday 14th March 2026" is 2026 both times;
+  // rolling the bare one forward because March is already past invented a
+  // 2027 edition of a page that says the event has passed.
+  const explicit = found
+    .map((c, i) => ({ i, year: c.year }))
+    .filter((c): c is { i: number; year: number } => c.year !== null);
+  const yearNear = (index: number): number | null => {
+    const target = found[index];
+    let best: { i: number; year: number } | null = null;
+    for (const c of explicit) {
+      const dated = found[c.i];
+      // Only a date for the same day of the year can say what year this one
+      // means. A "book by 20 December 2026" beside "10 January" is a deadline,
+      // not the event's year, and the bare date must still roll forward.
+      if (dated.month !== target.month || dated.day !== target.day) continue;
+      const distance = Math.abs(c.i - index);
+      const bestDistance = best ? Math.abs(best.i - index) : Infinity;
+      // Prefer the date before this one on a tie: prose usually writes the
+      // year at the end of a phrase that starts with the bare date.
+      if (distance < bestDistance || (distance === bestDistance && c.i < index)) best = c;
+    }
+    return best?.year ?? null;
+  };
+
+  for (const [index, c] of found.entries()) {
+    const statedYear = c.year ?? yearNear(index);
+    let at = realDay(statedYear ?? postedDay.getFullYear(), c.month, c.day);
     if (!at) continue;
-    if (c.year === null && at < postedDay) at = realDay(postedDay.getFullYear() + 1, c.month, c.day);
+    if (statedYear === null && at < postedDay) at = realDay(postedDay.getFullYear() + 1, c.month, c.day);
     if (!at || at < postedDay) continue;
-    if (c.year === null && at.getTime() - postedDay.getTime() > nineMonths) continue;
+    if (statedYear === null && at.getTime() - postedDay.getTime() > nineMonths) continue;
 
     const time = clock(caption.slice(c.end, c.end + 150)) ?? clock(/\btimes?\b[^\n]{0,40}/i.exec(caption)?.[0] ?? '');
     if (!time) return { startTime: at.toISOString(), dateOnly: true };
     const start = new Date(at.getFullYear(), at.getMonth(), at.getDate(), time.hour, time.minute);
     return { startTime: start.toISOString(), dateOnly: false };
   }
-  return relativeWhen(caption, postedDay);
+  // A page that named no date at all may still say "this weekend"; one whose
+  // dates are all past is a past event, and a relative phrase elsewhere on it
+  // (a calendar widget's "this weekend") must not revive it.
+  return found.length ? null : relativeWhen(caption, postedDay);
 }
 
 /**

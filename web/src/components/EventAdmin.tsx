@@ -3,10 +3,11 @@ import type { EventItem } from '../api.js';
 import { api, type AdminEvent, type EventEdit } from '../settings/events/api.js';
 import { decodeEntities } from '../events.js';
 
-type Key = 'title' | 'startTime' | 'venueName' | 'address' | 'category' | 'priceText' | 'photoScore' | 'imageUrl' | 'description';
+type Key = 'title' | 'startTime' | 'endTime' | 'venueName' | 'address' | 'category' | 'priceText' | 'photoScore' | 'imageUrl' | 'description';
 const FIELDS: { key: Key; label: string; type?: 'textarea' | 'datetime-local' | 'number' }[] = [
   { key: 'title', label: 'Title' },
   { key: 'startTime', label: 'Starts', type: 'datetime-local' },
+  { key: 'endTime', label: 'Ends', type: 'datetime-local' },
   { key: 'venueName', label: 'Venue' },
   { key: 'address', label: 'Address' },
   { key: 'category', label: 'Category' },
@@ -26,6 +27,7 @@ function toLocalInput(iso: string): string {
 
 function initialFor(ev: AdminEvent, key: Key): string {
   if (key === 'startTime') return toLocalInput(ev.startTime);
+  if (key === 'endTime') return toLocalInput(ev.endTime ?? '');
   if (key === 'photoScore') return String(Math.round(ev.photoScore));
   return String(ev[key] ?? '');
 }
@@ -84,7 +86,7 @@ export default function EventAdmin({ ev, others, onChanged }: { ev: EventItem; o
     try { await fn(); onChanged(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
 
-  if (!full) return <div className="eventadmin"><h3>Admin</h3>{error ? <p className="status-line error">{error}</p> : <p className="hint">Loading…</p>}</div>;
+  if (!full) return <div className="eventadmin"><h3>Admin</h3>{error ? <p className="status-line error">{error}</p> : <p className="hint">Loading</p>}</div>;
 
   const edited = new Set(full.edited);
   const dirty = FIELDS.some((f) => draft[f.key] !== initialFor(full, f.key));
@@ -95,7 +97,7 @@ export default function EventAdmin({ ev, others, onChanged }: { ev: EventItem; o
       const now = draft[f.key];
       if (now === initialFor(full, f.key)) continue;
       if (f.key === 'photoScore') patch.photoScore = now === '' ? null : Number(now);
-      else if (f.key === 'startTime') patch.startTime = now ? new Date(now).toISOString() : null;
+      else if (f.key === 'startTime' || f.key === 'endTime') patch[f.key] = now ? new Date(now).toISOString() : null;
       else patch[f.key] = now;
     }
     return api.editEvent(full.group, patch);

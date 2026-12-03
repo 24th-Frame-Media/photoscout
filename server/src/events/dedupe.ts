@@ -13,6 +13,10 @@ export interface DedupeInput {
   venueName?: string | null;
   /** A day with no time is never matched on its start: every one is midnight. */
   dateOnly?: number | boolean | null;
+  /** The listing's own link. Two rows from one URL are the same event. */
+  url?: string | null;
+  /** Street line, for two geocodes of one address that land apart. */
+  address?: string | null;
 }
 
 const STOPWORDS = new Set(['the', 'a', 'an', 'at', 'of', 'in', 'on', 'and', '&', 'with', 'presents', 'live', 'tour', 'show']);
@@ -130,6 +134,25 @@ function words(text: string | null | undefined): Set<string> {
 }
 
 function samePlace(a: DedupeInput, b: DedupeInput): boolean {
+  return samePlaceWithin(a, b, 0.6);
+}
+
+function sameUrl(a: DedupeInput, b: DedupeInput): boolean {
+  return Boolean(a.url && b.url && a.url === b.url);
+}
+
+/** The street line of an address, lowercased: "70 Keppel Street" from "70 Keppel Street, Bathurst". */
+function streetLine(address: string | null | undefined): string {
+  return (address ?? '').split(',')[0].trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * samePlace at a chosen radius. The primary pass keys on the exact same title
+ * and day, so two geocodes of one address that land 900 m apart (Bathurst's
+ * 70 Keppel Street does) are safe to join; two different titles still need the
+ * tighter radius below.
+ */
+function samePlaceWithin(a: DedupeInput, b: DedupeInput, km: number): boolean {
   // Supplement empty venue names with venues extracted from pipelined titles
   const venA = a.venueName || titleVenue(a.title);
   const venB = b.venueName || titleVenue(b.title);
@@ -138,8 +161,8 @@ function samePlace(a: DedupeInput, b: DedupeInput): boolean {
   const shareVenue = va.some((w) => vb.has(w));
 
   if (a.lat != null && a.lng != null && b.lat != null && b.lng != null) {
-    const km = haversineKm(a.lat, a.lng, b.lat, b.lng);
-    return km <= 0.6 || (km <= 5.0 && shareVenue);
+    const dist = haversineKm(a.lat, a.lng, b.lat, b.lng);
+    return dist <= km || (dist <= 5.0 && shareVenue);
   }
   return shareVenue;
 }
@@ -231,7 +254,7 @@ function mergeAcrossTitles(events: DedupeInput[], result: Map<number, string>): 
         const ga = result.get(a.id)!;
         const gb = result.get(b.id)!;
         if (find(ga) === find(gb)) continue;
-        if (samePlace(a, b) && datesOverlap(a, b)) union(ga, gb);
+        if (sameUrl(a, b) || (samePlaceWithin(a, b, 1.5) && datesOverlap(a, b))) union(ga, gb);
       }
     }
   }
@@ -369,7 +392,7 @@ function mergeAcrossSpans(events: DedupeInput[], result: Map<number, string>): v
         const gb = result.get(b.id)!;
         if (find(ga) === find(gb)) continue;
         // Merge if same normalized title, same venue, overlapping date span
-        if (datesOverlap(a, b) && samePlace(a, b)) union(ga, gb);
+        if (datesOverlap(a, b) && (sameUrl(a, b) || samePlaceWithin(a, b, 1.5))) union(ga, gb);
       }
     }
   }
@@ -403,12 +426,15 @@ export function assignDedupeGroups(events: DedupeInput[]): Map<number, string> {
     let placed = false;
     for (const cluster of clusters) {
       const compatible = cluster.every((other) => {
+        if (sameUrl(ev, other)) return true;
         if (ev.lat == null || ev.lng == null || other.lat == null || other.lng == null) return true;
         const km = haversineKm(ev.lat, ev.lng, other.lat, other.lng);
-        if (km <= 0.6) return true;
+        if (km <= 1.5) return true;
+        const street = streetLine(ev.address);
+        if (street && street === streetLine(other.address) && km <= 5.0) return true;
         const va = [...words(ev.venueName)].filter((w) => !GENERIC_VENUE_WORDS.has(w));
         const vb = new Set([...words(other.venueName)].filter((w) => !GENERIC_VENUE_WORDS.has(w)));
-        return km <= 2.0 && va.some((w) => vb.has(w));
+        return km <= 5.0 && va.some((w) => vb.has(w));
       });
       if (compatible) {
         cluster.push(ev);

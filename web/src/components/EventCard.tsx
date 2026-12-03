@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { EventItem, EventState } from '../api.js';
 import { dateBadge, decodeEntities, eventPath, formatWhen, hostOf, isMultiDay, isRecent, multiDaySpan, timingOf } from '../events.js';
+import { PHASE_COLOR, PHASE_LABEL, phaseAt } from '../map/sun.js';
 import type { OnRsvp } from '../useEvents.js';
 import EventImage from './EventImage.js';
 import { RsvpButtons } from './Rsvp.js';
+import { Calendar, Camera, Car, Laptop, MapPin, Sparkles, Star, Sun, UiIcon } from './UiIcon.js';
 
 /** What a card or the detail view does to star or hide an event; absent for a visitor, who has no shortlist. */
 export type OnMark = (group: string, patch: Partial<EventState>) => Promise<void>;
@@ -18,7 +20,7 @@ export function MarkButtons({ ev, onMark }: { ev: EventItem; onMark?: OnMark }) 
   return (
     <>
       <button type="button" className={ev.starred ? 'primary' : ''} aria-pressed={ev.starred} title={ev.starred ? 'Remove from your shortlist' : 'Add to your shortlist'} onClick={() => mark({ starred: !ev.starred })}>
-        {ev.starred ? '★ Shortlisted' : '☆ Shortlist'}
+        <UiIcon icon={Star} size={16} fill={ev.starred ? 'currentColor' : 'none'} /> {ev.starred ? 'Shortlisted' : 'Shortlist'}
       </button>
       <button type="button" title={ev.hidden ? 'Show this event again' : 'Hide this event from your lists and the map'} onClick={() => mark({ hidden: !ev.hidden })}>
         {ev.hidden ? 'Restore' : 'Hide'}
@@ -67,20 +69,38 @@ export default function EventCard({ ev, dates, onMark, onRsvp, distanceKm }: {
   const suburb = ev.venueName && rawAddress && rawAddress !== place ? rawAddress : '';
   const hasImage = Boolean(ev.imageUrl) && !noImage;
   const going = ev.going ?? 0;
+  const lightPhase =
+    !ev.dateOnly && ev.startTime && ev.lat != null && ev.lng != null && !Number.isNaN(Date.parse(ev.startTime))
+      ? phaseAt(new Date(ev.startTime), ev.lat, ev.lng)
+      : null;
+  const endPhase =
+    !ev.dateOnly && !multiDay && ev.endTime && ev.lat != null && ev.lng != null && !Number.isNaN(Date.parse(ev.endTime))
+      ? phaseAt(new Date(ev.endTime), ev.lat, ev.lng)
+      : null;
+  const lightLabel = lightPhase
+    ? endPhase && endPhase !== lightPhase
+      ? `${PHASE_LABEL[lightPhase]} → ${PHASE_LABEL[endPhase]}`
+      : PHASE_LABEL[lightPhase]
+    : null;
+  const lightTitle = lightPhase
+    ? endPhase && endPhase !== lightPhase
+      ? `Sun phase from start to end: ${PHASE_LABEL[lightPhase]} → ${PHASE_LABEL[endPhase]}`
+      : `Sun phase at event start: ${PHASE_LABEL[lightPhase]}`
+    : '';
 
   return (
     <article className={`evcard${ev.hidden ? ' is-hidden' : ''}${timing.kind === 'ended' ? ' is-ended' : ''}`} data-group={ev.group}>
       <div className="evcard__thumb">
         {hasImage
           ? <EventImage images={[ev.imageUrl]} onNone={() => setNoImage(true)} />
-          : <span className="evcard__noimg" aria-hidden="true">{ev.isOnline ? '💻' : '📷'}</span>}
+          : <span className="evcard__noimg" aria-hidden="true"><UiIcon icon={ev.isOnline ? Laptop : Camera} size={16} /></span>}
         <Link className="evcard__open" to={to} state={{ modal: true }} aria-hidden="true" tabIndex={-1} />
         <div className="evcard__date" title={multiDay ? `Multi-day event: ${formatWhen(ev, { full: true })}` : undefined}>
           <div className={`evcard__mon${badge.monRange ? ' is-range' : ''}`}>{badge.mon}</div>
           <div className={`evcard__day${badge.range ? ' is-range' : ''}`}>{badge.day}</div>
         </div>
-        {ev.photoScore >= 40 && <div className="evcard__score" title="Photo score">📷 {Math.round(ev.photoScore)}</div>}
-        {ev.starred && <div className="evcard__star" title="On your shortlist" aria-label="On your shortlist">★</div>}
+        {ev.photoScore >= 40 && <div className="evcard__score" title="Photo score"><UiIcon icon={Camera} size={14} /> {Math.round(ev.photoScore)}</div>}
+        {ev.starred && <div className="evcard__star" title="On your shortlist" aria-label="On your shortlist"><UiIcon icon={Star} size={14} fill="currentColor" /></div>}
       </div>
       <div className="evcard__body">
         <h3 className="evcard__title"><Link to={to} state={{ modal: true }}>{title}</Link></h3>
@@ -91,21 +111,36 @@ export default function EventCard({ ev, dates, onMark, onRsvp, distanceKm }: {
 
         {/* Where it is, on its own line and not in muted small print: on a scouting list this matters as much as the time. */}
         <div className={`evcard__where${place ? '' : ' is-unknown'}`}>
-          <span className="evcard__pin" aria-hidden="true">{ev.isOnline ? '💻' : '📍'}</span>
-          <span className="evcard__place">{place || (ev.isOnline ? 'Online event' : ev.locality || 'Unknown location')}</span>
+          <span className="evcard__pin" aria-hidden="true"><UiIcon icon={ev.isOnline ? Laptop : MapPin} size={14} /></span>
+          <span className="evcard__place" title={place || (ev.isOnline ? 'Online event' : ev.locality || 'Unknown location')}>{place || (ev.isOnline ? 'Online event' : ev.locality || 'Unknown location')}</span>
           {distanceKm != null && <span className="evcard__dist">{distanceKm < 10 ? distanceKm.toFixed(1) : Math.round(distanceKm)} km</span>}
         </div>
         {suburb && <div className="evcard__addr">{suburb}</div>}
         {ev.priceText && <div className="evcard__price">{decodeEntities(ev.priceText)}</div>}
 
         <div className="evcard__badges">
+          {lightPhase && lightLabel && (
+            <span className="evbadge evbadge--light" style={{ borderColor: PHASE_COLOR[lightPhase] }} title={lightTitle}>
+              <UiIcon icon={Sun} size={14} /> {lightLabel}
+            </span>
+          )}
           {ev.community && <span className="evbadge evbadge--community">Community</span>}
-          {ev.category && !ev.community && <span className="evbadge evbadge--cat">{ev.category}</span>}
-          {ev.cruise && <span className="evbadge" title="A route to drive together">🚗 Cruise</span>}
-          {multiDay && <span className="evbadge evbadge--multiday" title={`Runs across ${multiDaySpan(ev)} days`}>📅 {multiDaySpan(ev)} days</span>}
+          {ev.category && !ev.community && (
+            <span className="evbadge evbadge--cat">
+              {ev.category}{ev.subcategory ? ` · ${ev.subcategory}` : ''}
+            </span>
+          )}
+          {ev.disciplines?.slice(0, 2).map((d) => (
+            <span key={d} className="evbadge evbadge--cat">{d}</span>
+          ))}
+          {ev.vehicles?.slice(0, 2).map((v) => (
+            <span key={v} className="evbadge">{v}</span>
+          ))}
+          {ev.cruise && <span className="evbadge" title="A route to drive together"><UiIcon icon={Car} size={14} /> Cruise</span>}
+          {multiDay && <span className="evbadge evbadge--multiday" title={`Runs across ${multiDaySpan(ev)} days`}><UiIcon icon={Calendar} size={14} /> {multiDaySpan(ev)} days</span>}
           {dates.length > 1 && <span className="evbadge evbadge--series" title={seriesTitle(dates)}>↻ {dates.length} dates</span>}
-          {isRecent(ev) && <span className="evbadge evbadge--new" title="First found in the last week">✦ New</span>}
-          {ev.sources.map((source) => (
+          {isRecent(ev) && <span className="evbadge evbadge--new" title="First found in the last week"><UiIcon icon={Sparkles} size={14} /> New</span>}
+          {ev.sources.filter((source) => source === 'manual' || source === 'facebook').map((source) => (
             <span key={source} className={`evbadge evbadge--src src-${source}`} title={sourceTitle(source, ev.url)}>{SOURCE_LABELS[source] ?? source}</span>
           ))}
         </div>

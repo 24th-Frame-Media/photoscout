@@ -25,10 +25,25 @@ export function ollamaUrl(configured: string | undefined): string {
 
 export const PROVIDER_LABEL: Record<ProviderId, string> = {
   ollama: 'Ollama',
+  openrouter: 'OpenRouter',
+  opencode: 'OpenCode Zen',
+  systemone: 'System One',
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   gemini: 'Gemini',
 };
+
+/**
+ * Whether a service must have an API key before it is worth calling.
+ * Local Ollama, generic/local System One servers, OpenCode free routes, and
+ * self-hosted OpenAI-compatible servers (when given an explicit baseUrl) can
+ * all run without a key.
+ */
+export function requiresApiKey(s: Pick<LlmService, 'provider' | 'baseUrl'>): boolean {
+  if (s.provider === 'ollama' || s.provider === 'systemone' || s.provider === 'opencode') return false;
+  if (s.provider === 'openai' && s.baseUrl.trim() !== '') return false;
+  return true;
+}
 
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -105,4 +120,18 @@ export function candidatesFor(role: LlmRole, settings: Settings): LlmService[] {
 /** The services a job can actually be sent to: enabled, with the role, and a model chosen. */
 export function servicesFor(role: LlmRole, settings: Settings): LlmService[] {
   return candidatesFor(role, settings).filter((s) => s.model.trim() !== '');
+}
+
+/**
+ * Whether `model` appears in a service's reported list. For Ollama, a bare name
+ * like `nimble` also matches `nimble:latest` since `/api/tags` always appends `:latest`.
+ */
+export function hasModel(models: readonly { name: string }[], model: string, provider?: ProviderId): boolean {
+  const target = model.trim();
+  if (!target) return false;
+  if (models.some((m) => m.name === target)) return true;
+  if (provider === 'ollama' && !target.includes(':')) {
+    return models.some((m) => m.name === `${target}:latest`);
+  }
+  return false;
 }

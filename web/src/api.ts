@@ -40,8 +40,16 @@ export interface AuthStatus {
   user: User | null;
   /** `provider:id` for the signed-in account: what an operator puts in ADMIN_IDS. */
   account: string | null;
-  /** The sign-in providers this instance has set up. */
+  /** The signed-in user's email address, if set. */
+  email?: string | null;
+  /** Whether the signed-in user has a local password set. */
+  hasPassword?: boolean;
+  /** The OAuth sign-in providers this instance has set up. */
   providers: Provider[];
+  /** Whether local username/email + password sign-in is enabled. */
+  localAuth?: boolean;
+  /** Whether passwordless email code / magic-link sign-in is enabled. */
+  emailAuth?: boolean;
   /** False when this instance is private (sign-in required to read anything). */
   publicReads: boolean;
 }
@@ -75,6 +83,21 @@ export interface Place {
   updatedAt: string;
 }
 
+export interface LocationEnrichment {
+  worthShooting: boolean;
+  worthProbability: number | null;
+  photoScore: number | null;
+  subject: string | null;
+  bestLight: string | null;
+  suggestedName?: string;
+  notes?: string;
+  tags: string[];
+  goodTimes?: Partial<GoodTimes>;
+  model: string;
+  gated?: boolean;
+  enrichedAt: string;
+}
+
 export interface Spot {
   id: string;
   placeId: string | null;
@@ -92,6 +115,7 @@ export interface Spot {
   sourceRef: string;
   createdAt: string;
   updatedAt: string;
+  aiEnrichment?: LocationEnrichment;
   /** From the server's spot payload: how many photos, and the cover photo's thumbnail (null when none). */
   photoCount?: number;
   coverThumbUrl?: string | null;
@@ -276,6 +300,10 @@ export interface EventItem {
   lng: number | null;
   imageUrl: string;
   category: string;
+  /** The second level under the category, e.g. Track day; absent or '' when none fits. */
+  subcategory?: string;
+  vehicles?: string[];
+  disciplines?: string[];
   priceText: string;
   isOnline: boolean;
   dateOnly: boolean;
@@ -311,37 +339,8 @@ export type RsvpStatus = 'going' | 'interested';
 export interface RsvpAttendee { id: string; username: string; avatar: string }
 /** Who is coming to one event: the counts, the caller's own answer and the people behind "going". */
 export interface RsvpSummary { going: number; interested: number; mine: RsvpStatus | null; attendees: RsvpAttendee[] }
-export interface UserHit { id: string; username: string; avatar: string }
-export type InviteKind = 'event' | 'community';
-export interface Invite {
-  id: string; kind: InviteKind; ref: string; from: UserHit; createdAt: string;
-  /** The event as it was when the invite was read, null once it has gone. */
-  event: { title: string; startsAt: string; venue: string; imageUrl: string } | null;
-}
-export interface InviteInbox { invites: Invite[]; pendingCount: number }
-export interface KitPhoto { id: string; url: string; thumbUrl: string; w: number; h: number }
-export interface RideInput { kind: 'car' | 'motorbike'; make: string; model: string; year: number | null; nickname: string; notes: string }
-export interface Ride extends RideInput { id: string; ownerId: string; photos: KitPhoto[]; createdAt: string; updatedAt: string }
-export interface GearInput { kind: 'camera' | 'lens' | 'other'; brand: string; name: string; notes: string }
-export interface Gear extends GearInput { id: string; ownerId: string; createdAt: string; updatedAt: string }
-export interface CatalogItem { brand: string; name: string; kind: 'camera' | 'lens' }
 export interface ProfileHit { username: string; avatar: string }
-export interface Profile extends ProfileHit {
-  id: string; bio: string; instagram: string; createdAt: string;
-  followers: number; following: number; isFollowing: boolean; rides: Ride[]; gear: Gear[];
-}
-
-/** An event somebody here made (server/src/app.ts), kept apart from the scraped feed above. */
-export interface FeedItem {
-  id: string; kind: 'checkin' | 'ride' | 'gear' | 'rsvp' | 'event'; created_at: string; author: ProfileHit;
-  body: string; place_name: string; lat: number | null; lng: number | null;
-  /** A route inside this app. */
-  link: string; votes: number; comments: number; voted: boolean;
-}
-export interface FeedComment { id: string; body: string; created_at: string; author: ProfileHit }
-export type CheckinInput = { body?: string } & ({ spotId: string } | { eventId: string } | { lat: number; lng: number; placeName: string });
-export interface ChatMessage { id: string; body: string; created_at: string; author: ProfileHit }
-export type ReportKind = 'post' | 'comment' | 'chat' | 'community_event' | 'profile' | 'ride' | 'spot';
+export type ReportKind = 'community_event' | 'spot';
 export interface Report {
   id: string; target_kind: ReportKind; target_id: string; reason: string; created_at: string; resolved_at: string | null;
   reporter: string | null; snapshot: string | null; author: { id: string; username: string; role: Role; banned: boolean } | null;
@@ -376,7 +375,7 @@ export interface SpotSuggestion extends SpotSuggestionInput {
 }
 export interface EventState { starred: boolean; hidden: boolean }
 
-export interface Candidate { id: string; source: string; ref: string; name: string; lat: number; lng: number; tags: Record<string, string>; fetchedAt: string }
+export interface Candidate { id: string; source: string; ref: string; name: string; lat: number; lng: number; tags: Record<string, string>; fetchedAt: string; aiEnrichment?: LocationEnrichment }
 export interface CommonsImage {
   title: string;
   pageUrl: string;
@@ -479,10 +478,104 @@ export interface WindGridResponse {
   grid: WindGridPoint[];
 }
 
+export interface LightBand {
+  phase: string;
+  label: string;
+  start: string;
+  end: string;
+}
+export interface LightSummary {
+  lat: number;
+  lng: number;
+  at: string;
+  date: string;
+  tzOffsetMin: number;
+  phase: string;
+  phaseLabel: string;
+  sun: { azimuthDeg: number; altitudeDeg: number };
+  moon: { azimuthDeg: number; altitudeDeg: number };
+  moonPhase: { fraction: number; phase: number; name: string };
+  sunriseSunset: {
+    sunrise: { time: string; azimuthDeg: number } | null;
+    sunset: { time: string; azimuthDeg: number } | null;
+  };
+  dayPhases: LightBand[];
+  moonUp: { start: string; end: string }[];
+}
+export interface SpotAlignmentWindow {
+  body: 'sun' | 'moon';
+  start: string;
+  end: string;
+  azimuthDeg: number;
+  altitudeDeg: number;
+}
+export interface SpotLightSummary extends LightSummary {
+  spotId: string;
+  facingDeg: number | null;
+  goodNow: boolean;
+  nextGoodWindow: { start: string; end: string; phase: string; phaseLabel: string } | null;
+  alignments: SpotAlignmentWindow[];
+}
+export interface ShootPlanWindow {
+  start: string;
+  end: string;
+  phase: string;
+  phaseLabel: string;
+  score: number;
+  reasons: string[];
+  goodTimeMatch: boolean;
+  alignment: SpotAlignmentWindow | null;
+  weather: {
+    tempC: number | null;
+    cloudPct: number | null;
+    precipProbPct: number | null;
+    windKmh: number | null;
+    fogLikely: boolean;
+  } | null;
+}
+export interface SpotShootPlan {
+  spotId: string;
+  lat: number;
+  lng: number;
+  from: string;
+  days: number;
+  tzOffsetMin: number;
+  goodNow: boolean;
+  weatherIncluded: boolean;
+  windows: ShootPlanWindow[];
+}
+export interface ApiKeySummary {
+  id: string;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
+export interface CreatedApiKey extends ApiKeySummary {
+  key: string;
+}
+
 export const api = {
   // --- auth ---
   authStatus: () => fetch('/api/auth/status').then((r) => json<AuthStatus>(r)),
   logout: () => fetch('/api/auth/logout', { method: 'POST' }).then((r) => json<{ ok: boolean }>(r)),
+  register: (body: { username: string; password: string; email?: string }) =>
+    fetch('/api/auth/register', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) })
+      .then((r) => json<{ user: User; account: string; redirect: string }>(r)),
+  login: (body: { identifier: string; password: string }) =>
+    fetch('/api/auth/login', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) })
+      .then((r) => json<{ user: User; account: string; redirect: string }>(r)),
+  changePassword: (body: { currentPassword?: string; newPassword: string }) =>
+    fetch('/api/auth/password', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) })
+      .then((r) => json<{ ok: boolean }>(r)),
+  emailAuthStart: (email: string) =>
+    fetch('/api/auth/email/start', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ email }) })
+      .then((r) => json<{ ok: boolean; delivery: string; expiresInSec: number; devCode?: string; devLink?: string }>(r)),
+  emailAuthVerify: (body: { email?: string; code?: string; token?: string }) =>
+    fetch('/api/auth/email/verify', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) })
+      .then((r) => json<{ user: User; account: string; redirect: string }>(r)),
   saveProfile: (patch: { username?: string; bio?: string; instagram?: string }) =>
     fetch('/api/auth/me', { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(patch) }).then((r) => json<User>(r)),
   setHandle: (username: string) =>
@@ -602,33 +695,6 @@ export const api = {
   spotNearby: (spotId: string) => fetch(`/api/spots/${spotId}/nearby`).then((r) => json<NearbyResult>(r)),
   placeNearby: (placeId: string) => fetch(`/api/places/${placeId}/nearby`).then((r) => json<NearbyResult>(r)),
 
-  // --- profiles, follows, the Kit ---
-  profile: (username: string) => fetch(`/api/profiles/${encodeURIComponent(username)}`).then((r) => json<Profile>(r)),
-  searchProfiles: (q: string) => fetch(`/api/profiles?q=${encodeURIComponent(q)}`).then((r) => json<ProfileHit[]>(r)),
-  follows: () => fetch('/api/follows').then((r) => json<ProfileHit[]>(r)),
-  follow: (username: string) => fetch(`/api/follows/${encodeURIComponent(username)}`, { method: 'PUT' }).then((r) => json<{ following: boolean }>(r)),
-  unfollow: (username: string) => fetch(`/api/follows/${encodeURIComponent(username)}`, { method: 'DELETE' }).then((r) => json<{ following: boolean }>(r)),
-  createRide: (ride: RideInput) =>
-    fetch('/api/kit/rides', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(ride) }).then((r) => json<Ride>(r)),
-  updateRide: (id: string, ride: Partial<RideInput>) =>
-    fetch(`/api/kit/rides/${id}`, { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(ride) }).then((r) => json<Ride>(r)),
-  deleteRide: (id: string) => fetch(`/api/kit/rides/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
-  uploadRidePhoto: (rideId: string, photo: Blob, thumb: Blob, size: { w: number; h: number }) => {
-    const form = new FormData();
-    form.append('photo', photo);
-    form.append('thumb', thumb);
-    form.append('w', String(size.w));
-    form.append('h', String(size.h));
-    return fetch(`/api/kit/rides/${rideId}/photos`, { method: 'POST', body: form }).then((r) => json<Ride>(r));
-  },
-  deleteRidePhoto: (id: string) => fetch(`/api/kit/photos/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
-  createGear: (gear: GearInput) =>
-    fetch('/api/kit/gear', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(gear) }).then((r) => json<Gear>(r)),
-  updateGear: (id: string, gear: Partial<GearInput>) =>
-    fetch(`/api/kit/gear/${id}`, { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(gear) }).then((r) => json<Gear>(r)),
-  deleteGear: (id: string) => fetch(`/api/kit/gear/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
-  gearCatalog: (q: string) => fetch(`/api/gear/catalog?q=${encodeURIComponent(q)}`).then((r) => json<CatalogItem[]>(r)),
-
   // --- community events (readable by visitors; making one and saying you are going need a session) ---
   communityEvents: () => fetch('/api/community-events').then((r) => json<CommunityEvent[]>(r)),
   communityEvent: (id: string) => fetch(`/api/community-events/${id}`).then((r) => json<CommunityEvent>(r)),
@@ -643,22 +709,7 @@ export const api = {
   clearCommunityRsvp: (id: string) =>
     fetch(`/api/community-events/${encodeURIComponent(id)}/rsvp`, { method: 'DELETE' }).then((r) => json<{ rsvp: RsvpSummary }>(r)),
 
-  // --- feed, chat and reports (the feed and a post's comments are open to visitors) ---
-  feed: (scope: 'all' | 'following', before?: string) =>
-    fetch(`/api/feed?scope=${scope}${before ? `&before=${encodeURIComponent(before)}` : ''}`).then((r) => json<FeedItem[]>(r)),
-  checkin: (c: CheckinInput) =>
-    fetch('/api/checkins', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(c) }).then((r) => json<FeedItem>(r)),
-  deletePost: (id: string) => fetch(`/api/posts/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
-  votePost: (id: string, on: boolean) =>
-    fetch(`/api/posts/${id}/vote`, { method: on ? 'PUT' : 'DELETE' }).then((r) => json<{ votes: number; voted: boolean }>(r)),
-  comments: (postId: string) => fetch(`/api/posts/${postId}/comments`).then((r) => json<FeedComment[]>(r)),
-  addComment: (postId: string, body: string) =>
-    fetch(`/api/posts/${postId}/comments`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ body }) }).then((r) => json<FeedComment>(r)),
-  deleteComment: (id: string) => fetch(`/api/comments/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
-  chat: (after?: string) => fetch(`/api/chat${after ? `?after=${encodeURIComponent(after)}` : ''}`).then((r) => json<ChatMessage[]>(r)),
-  sendChat: (body: string) =>
-    fetch('/api/chat', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ body }) }).then((r) => json<ChatMessage>(r)),
-  deleteChat: (id: string) => fetch(`/api/chat/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
+  // --- reports ---
   report: (targetKind: ReportKind, targetId: string, reason: string) =>
     fetch('/api/reports', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ targetKind, targetId, reason }) }).then((r) => json<{ ok: boolean }>(r)),
   reports: () => fetch('/api/reports').then((r) => json<Report[]>(r)),
@@ -685,22 +736,28 @@ export const api = {
     fetch(`/api/events/${encodeURIComponent(group)}/rsvp`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify({ status }) }).then((r) => json<{ rsvp: RsvpSummary }>(r)),
   clearEventRsvp: (group: string) =>
     fetch(`/api/events/${encodeURIComponent(group)}/rsvp`, { method: 'DELETE' }).then((r) => json<{ rsvp: RsvpSummary }>(r)),
-
-  // --- invites (a signed-in user asks another to an event; the other accepts or dismisses) ---
-  searchUsers: (q: string) => fetch(`/api/users/search?q=${encodeURIComponent(q)}`).then((r) => json<UserHit[]>(r)),
-  sendInvite: (kind: InviteKind, ref: string, username: string) =>
-    fetch('/api/invites', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ kind, ref, username }) }).then((r) => json<{ invite: Invite }>(r)),
-  invites: () => fetch('/api/invites').then((r) => json<InviteInbox>(r)),
-  acceptInvite: (id: string) => fetch(`/api/invites/${encodeURIComponent(id)}/accept`, { method: 'POST' }).then((r) => json<{ ok: boolean }>(r)),
-  dismissInvite: (id: string) => fetch(`/api/invites/${encodeURIComponent(id)}/dismiss`, { method: 'POST' }).then((r) => json<{ ok: boolean }>(r)),
   setEventState: (group: string, state: Partial<EventState>) =>
     fetch(`/api/events/${encodeURIComponent(group)}/state`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(state) })
       .then((r) => json<EventState & { group: string }>(r)),
 
-  // --- candidates + Commons ---
+  // --- candidates + Commons + AI enrichment ---
   candidates: (bbox?: string) => fetch(`/api/candidates${bbox ? `?bbox=${bbox}` : ''}`).then((r) => json<Candidate[]>(r)),
   roads: (cell: string) => fetch(`/api/roads?cell=${cell}`).then((r) => json<GeoJSON.FeatureCollection>(r)),
   promoteCandidate: (id: string) => fetch(`/api/candidates/${id}/promote`, { method: 'POST' }).then((r) => json<Spot>(r)),
+  enrichSpot: (id: string, apply = false) =>
+    fetch(`/api/spots/${encodeURIComponent(id)}/enrich`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ apply }),
+    }).then((r) => json<{ enrichment: LocationEnrichment; applied: boolean }>(r)),
+  enrichPlace: (id: string, apply = false) =>
+    fetch(`/api/places/${encodeURIComponent(id)}/enrich`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ apply }),
+    }).then((r) => json<{ enrichment: LocationEnrichment; applied: boolean }>(r)),
+  enrichCandidate: (id: string) =>
+    fetch(`/api/candidates/${encodeURIComponent(id)}/enrich`, { method: 'POST' }).then((r) => json<{ enrichment: LocationEnrichment }>(r)),
   spotCommons: (spotId: string) =>
     fetch(`/api/spots/${spotId}/commons`)
       .then((r) => json<CommonsResponse | CommonsImage[]>(r))
@@ -724,4 +781,38 @@ export const api = {
   updateRoute: (id: string, route: Partial<Route>) =>
     fetch(`/api/routes/${id}`, { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(route) }).then((r) => json<Route>(r)),
   deleteRoute: (id: string) => fetch(`/api/routes/${id}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
+
+  // --- lighting & shoot-plan (API-first astronomical maths) ---
+  light: (lat: number, lng: number, opts?: { at?: string; date?: string; tzOffsetMin?: number }) => {
+    const q = new URLSearchParams({ lat: String(lat), lng: String(lng) });
+    if (opts?.at) q.set('at', opts.at);
+    if (opts?.date) q.set('date', opts.date);
+    q.set('tzOffsetMin', String(opts?.tzOffsetMin ?? -new Date().getTimezoneOffset()));
+    return fetch(`/api/light?${q}`).then((r) => json<LightSummary>(r));
+  },
+  spotLight: (id: string, opts?: { at?: string; date?: string; days?: number; alignments?: number; tzOffsetMin?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.at) q.set('at', opts.at);
+    if (opts?.date) q.set('date', opts.date);
+    if (opts?.days) q.set('days', String(opts.days));
+    if (opts?.alignments) q.set('alignments', String(opts.alignments));
+    q.set('tzOffsetMin', String(opts?.tzOffsetMin ?? -new Date().getTimezoneOffset()));
+    return fetch(`/api/spots/${encodeURIComponent(id)}/light?${q}`).then((r) => json<SpotLightSummary>(r));
+  },
+  spotShootPlan: (id: string, opts?: { from?: string; days?: number; limit?: number; weather?: boolean; tzOffsetMin?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.from) q.set('from', opts.from);
+    if (opts?.days) q.set('days', String(opts.days));
+    if (opts?.limit) q.set('limit', String(opts.limit));
+    if (opts?.weather) q.set('weather', '1');
+    q.set('tzOffsetMin', String(opts?.tzOffsetMin ?? -new Date().getTimezoneOffset()));
+    return fetch(`/api/spots/${encodeURIComponent(id)}/shoot-plan?${q}`).then((r) => json<SpotShootPlan>(r));
+  },
+
+  // --- personal API keys ---
+  apiKeys: () => fetch('/api/api-keys').then((r) => json<{ keys: ApiKeySummary[]; availableScopes: Record<string, string> }>(r)),
+  createApiKey: (body: { name: string; scopes: string[]; expiresInDays?: number | null }) =>
+    fetch('/api/api-keys', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) }).then((r) => json<CreatedApiKey>(r)),
+  revokeApiKey: (id: string) =>
+    fetch(`/api/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
 };

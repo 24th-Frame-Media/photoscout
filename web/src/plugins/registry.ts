@@ -3,8 +3,6 @@ import type { Map as MapLibreMap, MapMouseEvent, Popup } from 'maplibre-gl';
 import { logActivity, type ActivityLevel } from '../activity.js';
 import {
   WEB_API_VERSION,
-  type DriveAlertFilter,
-  type DriveAlertSourceDef,
   type LegendEntry,
   type LegendEntryDef,
   type LegendSwatch,
@@ -24,7 +22,6 @@ import {
   type WebPlugin,
 } from './api.js';
 import { createPoll } from './poll.js';
-import { DRIVE_TUNING_DEFAULTS, DRIVE_TUNING_LIMITS, type ResolvedDriveTuning } from './driveTuning.js';
 
 /**
  * The host side of the web plugin API: owns every contribution, binds them to
@@ -98,21 +95,6 @@ export interface SidePanelItem {
   view: ViewSpec<SidePanelProps<unknown>>;
 }
 
-export interface DriveSourceItem {
-  /** `<pluginId>:<key>`: the key the Drive button and the host use. */
-  id: string;
-  pluginId: string;
-  label: string;
-  title?: string;
-  /** The Drive button's state: whether the driver has the source on right now. */
-  on: boolean;
-  filter: DriveAlertFilter;
-  runs: 'drive' | 'always';
-  /** The source's tuning, every option resolved to a value (the host's rule where it set none). */
-  tuning: ResolvedDriveTuning;
-  start: DriveAlertSourceDef['start'];
-}
-
 export interface PluginRecord extends PluginInfo {
   state: 'active' | 'failed';
   error?: string;
@@ -128,7 +110,6 @@ export interface RegistrySnapshot {
   sidePanels: readonly SidePanelItem[];
   /** The side panel that is open, if any. */
   openSidePanel: SidePanelItem | null;
-  driveSources: readonly DriveSourceItem[];
 }
 
 /** What the map page hands over when its map is ready. */
@@ -166,10 +147,6 @@ interface ClickReg {
   layers: readonly string[];
   cb: (e: PluginMapClick) => void;
 }
-interface DriveRec {
-  item: Omit<DriveSourceItem, 'on'>;
-  on: boolean;
-}
 
 class Scope {
   disposed = false;
@@ -179,7 +156,6 @@ class Scope {
   readonly tabs = new Map<string, SettingsTabItem>();
   readonly corners = new Map<string, CornerPanelItem>();
   readonly sides = new Map<string, SideRec>();
-  readonly drive = new Map<string, DriveRec>();
   readonly ready = new Set<ReadyReg>();
   readonly clicks = new Set<ClickReg>();
   readonly polls = new Set<PollHandle>();
@@ -263,31 +239,6 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/**
- * A drive source's `tuning`, checked and filled with the host's defaults. Throws on an option
- * name the host does not know (a typo would otherwise be silently ignored) and on a value that
- * is not a finite number within its range.
- */
-function tuningOf(value: unknown): ResolvedDriveTuning {
-  const out: ResolvedDriveTuning = { ...DRIVE_TUNING_DEFAULTS };
-  if (value === undefined) return out;
-  if (typeof value !== 'object' || value === null) throw new PluginApiError('drive source tuning must be an object');
-  const given = value as Record<string, unknown>;
-  for (const key of Object.keys(given)) {
-    if (!Object.prototype.hasOwnProperty.call(DRIVE_TUNING_LIMITS, key)) throw new PluginApiError(`drive source tuning has no option "${key}"`);
-  }
-  for (const key of Object.keys(DRIVE_TUNING_LIMITS) as (keyof ResolvedDriveTuning)[]) {
-    const v = given[key];
-    if (v === undefined) continue;
-    const { min, max } = DRIVE_TUNING_LIMITS[key];
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
-      throw new PluginApiError(`drive tuning ${key} must be a number from ${min} to ${max}`);
-    }
-    out[key] = v;
-  }
-  return out;
-}
-
 function withTimeout<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, reject) => {
@@ -352,19 +303,6 @@ export class PluginRegistry {
       for (const cb of [...found.rec.listeners]) this.guard(found.scope, 'legend onChange', () => cb(on));
     }
     this.emit();
-  }
-
-  /** Turn a Drive source on or off, from its Drive button. The host starts or stops it to match. */
-  setDriveSourceOn(globalKey: string, on: boolean): void {
-    for (const scope of this.scopes.values()) {
-      for (const rec of scope.drive.values()) {
-        if (rec.item.id === globalKey && rec.on !== on) {
-          rec.on = on;
-          this.emit();
-          return;
-        }
-      }
-    }
   }
 
   /** Close whichever side panel is open (the core panels opened, or the map was clicked). */
@@ -592,7 +530,6 @@ export class PluginRegistry {
     const settingsTabs: SettingsTabItem[] = [];
     const cornerPanels: CornerPanelItem[] = [];
     const sidePanels: SidePanelItem[] = [];
-    const driveSources: DriveSourceItem[] = [];
     for (const scope of this.scopes.values()) {
       for (const rec of scope.legend.values()) {
         legend.push({ ...rec.item, on: this.visibility[`${rec.item.pluginId}:${rec.item.key}`] ?? false });
@@ -600,7 +537,6 @@ export class PluginRegistry {
       settingsTabs.push(...scope.tabs.values());
       cornerPanels.push(...scope.corners.values());
       for (const rec of scope.sides.values()) sidePanels.push({ ...rec.item, open: rec.open, data: rec.data });
-      for (const rec of scope.drive.values()) driveSources.push({ ...rec.item, on: rec.on });
     }
     return {
       phase: this.phase,
@@ -610,7 +546,6 @@ export class PluginRegistry {
       cornerPanels,
       sidePanels,
       openSidePanel: sidePanels.find((p) => p.open) ?? null,
-      driveSources,
     };
   }
 
@@ -763,22 +698,11 @@ export class PluginRegistry {
       },
     };
 
+    // Turn-by-turn Drive navigation was removed; keep a backwards-compatible no-op stub so installed plugins don't throw on activate.
     const hostDrive: PluginHost['drive'] = {
-      addAlertSource(def) {
+      addAlertSource() {
         live();
-        const sourceId = localId(def.id, 'drive source id');
-        if (scope.drive.has(sourceId)) throw new PluginApiError(`drive source "${sourceId}" is already registered`);
-        if (typeof def.start !== 'function') throw new PluginApiError('drive source start must be a function');
-        const filter = def.filter ?? 'nearby';
-        if (filter !== 'nearby' && filter !== 'route-ahead') throw new PluginApiError("drive source filter must be 'nearby' or 'route-ahead'");
-        const runs = def.runs ?? 'drive';
-        if (runs !== 'drive' && runs !== 'always') throw new PluginApiError("drive source runs must be 'drive' or 'always'");
-        const tuning = tuningOf(def.tuning);
-        const item: DriveRec['item'] = { id: globalId(sourceId), pluginId: id, label: str(def.label, 'drive source label', 60), filter, runs, tuning, start: def.start };
-        if (def.title !== undefined) item.title = str(def.title, 'drive source title', 200);
-        scope.drive.set(sourceId, { item, on: def.defaultOn !== false });
-        reg.emit();
-        return remove(scope.drive, sourceId);
+        return () => {};
       },
     };
 

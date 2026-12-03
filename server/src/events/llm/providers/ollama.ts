@@ -6,8 +6,9 @@
  * object rather than a typewriter effect. The request bodies here are what the
  * listing pass and the flyer reader have always sent; change them with care.
  */
-import { LlmError, type ChatMessage, type LlmService, type ModelInfo, type Provider } from '../types.js';
+import { LlmError, type ChatMessage, type DecisionRequest, type LlmService, type ModelInfo, type Provider } from '../types.js';
 import { ollamaUrl } from '../services.js';
+import { resolveSystemOneUrl, sendSystemOne } from '../systemone.js';
 
 export type OllamaModel = ModelInfo;
 
@@ -206,4 +207,15 @@ export const ollamaProvider: Provider = {
       timeoutMs: r.timeoutMs,
       numCtx: r.numCtx,
     }),
+  decide: (s, r: DecisionRequest) => {
+    const addr = addressOf(s);
+    return sendSystemOne({
+      url: resolveSystemOneUrl(addr, addr),
+      headers: { 'Content-Type': 'application/json' },
+      model: s.model,
+      request: r,
+      keepAlive: `${r.keepAliveMinutes ?? 10}m`,
+      what: addr,
+    });
+  },
 };

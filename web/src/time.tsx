@@ -42,3 +42,19 @@ export const hhmm = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', min
 export const hhmm24 = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 /** `YYYY-MM-DD` in local time, for <input type="date">. */
 export const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Format an ISO instant as a `datetime-local` input value (`YYYY-MM-DDTHH:mm`). */
+export function toLocalInput(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Parse a `datetime-local` input value into an ISO UTC timestamp, or null if blank/invalid. */
+export function fromLocalInput(local: string): string | null {
+  const s = local.trim();
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}

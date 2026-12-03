@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { dayPhases, moonPhase, moonUpBands, PHASE_COLOR, PHASE_LABEL, sunriseSunset } from '../map/sun.js';
 import { hhmm } from '../time.js';
+import { Moon, Sun, UiIcon } from './UiIcon.js';
 
 /** The day's light phases and when the moon is up, with a marker at `time`. */
 export default function DayStrip({
@@ -45,13 +46,13 @@ export default function DayStrip({
       {!compact && (
         <div className="daystrip__legend">
           <span>
-            ☀ {rs.sunrise ? hhmm(rs.sunrise.time) : '—'} ({rs.sunrise ? Math.round(rs.sunrise.azimuth) : '—'}°)
+            <UiIcon icon={Sun} size={14} /> {rs.sunrise ? hhmm(rs.sunrise.time) : '—'} ({rs.sunrise ? Math.round(rs.sunrise.azimuth) : '—'}°)
             {sunriseBadge && <span className="nearby__badge" style={{ marginLeft: 6 }}>{sunriseBadge}</span>}
           </span>
-          <span>☾ {mp.name}</span>
+          <span><UiIcon icon={Moon} size={14} /> {mp.name}</span>
           <span>
             {sunsetBadge && <span className="nearby__badge" style={{ marginRight: 6 }}>{sunsetBadge}</span>}
-            {rs.sunset ? hhmm(rs.sunset.time) : '—'} ({rs.sunset ? Math.round(rs.sunset.azimuth) : '—'}°) ☀
+            {rs.sunset ? hhmm(rs.sunset.time) : '—'} ({rs.sunset ? Math.round(rs.sunset.azimuth) : '—'}°) <UiIcon icon={Sun} size={14} />
           </span>
         </div>
       )}

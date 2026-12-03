@@ -1,61 +1,244 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
+  Check,
+  ClipboardList,
+  Clock,
+  Cpu,
+  Image,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+  UiIcon,
+  X,
+} from '../../components/UiIcon.js';
+import AiPipelineHeader from './AiPipelineHeader.js';
+import {
   api,
+  DecisionMode,
   LlmQueueItem,
   LlmRole,
   LlmService,
   LlmServiceStatus,
   LlmStatus,
   LlmStrategy,
+  OnnxDatasetStats,
+  OnnxModelsResponse,
   ProviderId,
   Settings as SettingsType,
 } from './api.js';
+import DecisionPlayground from './DecisionPlayground.js';
+import OnnxStudio from './OnnxStudio.js';
 import { ConfirmButton, SaveBar, SetUpNotice, useEventSettings } from './shared.js';
 import { safeHref } from './text.js';
 
-/** The AI models tab: the services that answer, the text model, its queue, and the flyer reader. */
+type SubTab = 'pipeline' | 'onnx' | 'queue';
+type QueueFilter = 'all' | 'pending' | 'vetted' | 'uncertain' | 'disagreed';
+
+const DECISION_MODES: { value: DecisionMode; label: string; hint: string }[] = [
+  {
+    value: 'escalate',
+    label: 'Only check uncertain listings',
+    hint: 'The built-in sorter checks every listing first; the second-opinion model runs only when confidence lands in the uncertain range.',
+  },
+  {
+    value: 'override',
+    label: 'Always double-check and override',
+    hint: 'Always ask an external second-opinion model about new listings and let its verdict override the built-in sorter.',
+  },
+  {
+    value: 'shadow',
+    label: 'Compare silently in background for training',
+    hint: 'Keep the built-in sorter live while quietly running the second-opinion model alongside it to collect disagreements for training.',
+  },
+  {
+    value: 'off',
+    label: 'Off — rely on built-in sorter only',
+    hint: 'Never send listings to an external decision model; rely solely on the built-in event sorter.',
+  },
+];
+
+/** The AI & Decisions tab: 3-stage pipeline header, providers/thresholds, built-in sorter training, and review queue. */
 export default function Model() {
   const s = useEventSettings();
+  const [subTab, setSubTab] = useState<SubTab>('pipeline');
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
+  const [llm, setLlm] = useState<LlmStatus | null>(null);
+  const [onnxModels, setOnnxModels] = useState<OnnxModelsResponse | null>(null);
+  const [dataset, setDataset] = useState<OnnxDatasetStats | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState('');
+
+  const reloadMeta = useCallback(async () => {
+    setMetaLoading(true);
+    setMetaError('');
+    const [llmRes, modelsRes, datasetRes] = await Promise.allSettled([
+      api.llmStatus(),
+      api.onnxModels(),
+      api.onnxDataset(),
+    ]);
+    if (llmRes.status === 'fulfilled') setLlm(llmRes.value);
+    else setLlm(null);
+
+    if (modelsRes.status === 'fulfilled') setOnnxModels(modelsRes.value);
+    else setMetaError(modelsRes.reason instanceof Error ? modelsRes.reason.message : 'Failed to load sorter models');
+
+    if (datasetRes.status === 'fulfilled') setDataset(datasetRes.value);
+    setMetaLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void reloadMeta();
+  }, [reloadMeta]);
+
+  useEffect(() => {
+    if (s.saved) void reloadMeta();
+  }, [s.saved, reloadMeta]);
+
   if (s.notSetUp) return <SetUpNotice />;
-  if (!s.draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading…</p>;
+  if (!s.draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading</p>;
+
+  const draft = s.draft;
+  const set = s.set;
+
   return (
     <>
-      <LocalModelSection draft={s.draft} set={s.set} saved={s.saved} />
-      <SaveBar save={s.save} dirty={s.dirty} saved={s.saved} busy={s.busy} error={s.error} canRefresh={s.draft.lat != null} />
+      <AiPipelineHeader draft={draft} llm={llm} onnxModels={onnxModels} dataset={dataset} />
+
+      <div className="tabs aitabs" role="tablist" aria-label="AI and decision sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'pipeline'}
+          className={`tab${subTab === 'pipeline' ? ' active' : ''}`}
+          onClick={() => setSubTab('pipeline')}
+        >
+          Pipeline &amp; Providers
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'onnx'}
+          className={`tab${subTab === 'onnx' ? ' active' : ''}`}
+          onClick={() => setSubTab('onnx')}
+        >
+          Built-in Sorter &amp; Training
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'queue'}
+          className={`tab${subTab === 'queue' ? ' active' : ''}`}
+          onClick={() => setSubTab('queue')}
+        >
+          Review Queue
+          {(llm?.backlog ?? 0) > 0 && <span className="badge aitabs__badge">{llm?.backlog}</span>}
+        </button>
+      </div>
+
+      {subTab === 'pipeline' && (
+        <PipelineSection
+          draft={draft}
+          set={set}
+          llm={llm}
+          onnxModels={onnxModels}
+          onRefresh={() => void reloadMeta()}
+        />
+      )}
+
+      {subTab === 'onnx' && (
+        <OnnxStudio
+          draft={draft}
+          set={set}
+          modelsData={onnxModels}
+          dataset={dataset}
+          loading={metaLoading}
+          error={metaError}
+          onRefresh={reloadMeta}
+          onNavigateQueue={(nextFilter) => {
+            setQueueFilter(nextFilter);
+            setSubTab('queue');
+          }}
+        />
+      )}
+
+      {subTab === 'queue' && (
+        <LlmQueueSection filter={queueFilter} setFilter={setQueueFilter} />
+      )}
+
+      <SaveBar save={s.save} dirty={s.dirty} saved={s.saved} busy={s.busy} error={s.error} canRefresh={draft.lat != null} />
     </>
   );
 }
 
 const PROVIDER_NAME: Record<ProviderId, string> = {
   ollama: 'Ollama',
+  openrouter: 'OpenRouter',
+  opencode: 'OpenCode Zen',
+  systemone: 'System One',
   openai: 'OpenAI',
   anthropic: 'Claude',
   gemini: 'Gemini',
 };
 
 const PROVIDER_LABEL: Record<ProviderId, string> = {
-  ollama: 'Ollama (this network)',
+  ollama: 'Ollama (local / this network)',
+  openrouter: 'OpenRouter (Jev, Decisions & chat)',
+  opencode: 'OpenCode Zen (Jev & chat)',
+  systemone: 'System One / Decisions API (local or custom)',
   openai: 'OpenAI or compatible',
   anthropic: 'Anthropic Claude',
   gemini: 'Google Gemini',
 };
 
 const ROLE_LABEL: [LlmRole, string][] = [
+  ['decision', 'Decisions'],
   ['text', 'Listings'],
   ['vision', 'Flyers'],
   ['chat', 'Chat'],
 ];
 
+const ROLES_FOR_PROVIDER: Record<ProviderId, readonly LlmRole[]> = {
+  ollama: ['decision', 'text', 'vision', 'chat'],
+  openrouter: ['decision', 'text', 'vision', 'chat'],
+  opencode: ['decision', 'text', 'vision', 'chat'],
+  systemone: ['decision'],
+  openai: ['decision', 'text', 'vision', 'chat'],
+  anthropic: ['text', 'vision', 'chat'],
+  gemini: ['text', 'vision', 'chat'],
+};
+
+const ADDRESS_PLACEHOLDER: Partial<Record<ProviderId, string>> = {
+  ollama: 'http://localhost:11434',
+  openrouter: 'https://openrouter.ai/api/v1 (leave blank for default)',
+  opencode: 'https://opencode.ai/zen/v1 (leave blank for default)',
+  systemone: 'http://localhost:11434/v1 or https://.../v1/systemone',
+  openai: 'https://api.openai.com/v1',
+};
+
+const MODEL_PLACEHOLDER: Record<ProviderId, string> = {
+  ollama: 'e.g. qwen3:8b or nimble',
+  openrouter: 'e.g. typesafe/jev-1.13',
+  opencode: 'e.g. jev-1.13 or jev-1.13-free',
+  systemone: 'e.g. nimble, tev1, typesafe/jev-1.13',
+  openai: 'model name',
+  anthropic: 'e.g. claude-sonnet-4-5',
+  gemini: 'e.g. gemini-2.5-flash',
+};
+
+const KEY_OPTIONAL = new Set<ProviderId>(['ollama', 'systemone', 'opencode']);
+
 const newId = (): string => Math.random().toString(36).slice(2, 10);
 
-function blankService(): LlmService {
-  return { id: newId(), label: '', provider: 'ollama', baseUrl: '', apiKey: '', model: '', roles: [], enabled: true, thinking: true };
+function blankService(roles: LlmRole[] = []): LlmService {
+  return { id: newId(), label: '', provider: 'ollama', baseUrl: '', apiKey: '', model: '', roles, enabled: true, thinking: true };
 }
 
-/** The services an install with only the old Ollama fields had, written out so they can be edited. */
+/** Converts legacy top-level Ollama fields into unified LlmService entries on demand. */
 function seedFromLegacy(draft: SettingsType): LlmService[] {
-  const out: LlmService[] = [
-    {
+  const out: LlmService[] = [];
+  if (draft.llmUrl || draft.llmModel) {
+    out.push({
       id: newId(),
       label: 'Ollama',
       provider: 'ollama',
@@ -65,8 +248,8 @@ function seedFromLegacy(draft: SettingsType): LlmService[] {
       roles: ['text', 'chat'],
       enabled: true,
       thinking: true,
-    },
-  ];
+    });
+  }
   if (draft.visionModel) {
     out.push({
       id: newId(),
@@ -83,251 +266,424 @@ function seedFromLegacy(draft: SettingsType): LlmService[] {
   return out;
 }
 
-function LocalModelSection({
+function PipelineSection({
   draft,
   set,
-  saved,
+  llm,
+  onnxModels,
+  onRefresh,
 }: {
   draft: SettingsType;
   set: (patch: Partial<SettingsType>) => void;
-  saved: boolean;
+  llm: LlmStatus | null;
+  onnxModels: OnnxModelsResponse | null;
+  onRefresh: () => void;
 }) {
-  const [llm, setLlm] = useState<LlmStatus | null>(null);
-  const [msg, setMsg] = useState('');
+  const [onnxBusy, setOnnxBusy] = useState(false);
+  const [onnxMsg, setOnnxMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [resetMsg, setResetMsg] = useState('');
+  const [visionMsg, setVisionMsg] = useState('');
 
-  const reload = () => api.llmStatus().then(setLlm).catch(() => setLlm(null));
-  useEffect(() => {
-    void reload();
-  }, []);
-  // A save can add, change or remove a service, so what they can reach is asked again.
-  useEffect(() => {
-    if (saved) void reload();
-  }, [saved]);
-
-  const jobs = llm?.availableJobs ?? [];
   const services = draft.llmServices ?? [];
-  const configured = services.length > 0;
   const statusOf = (id: string): LlmServiceStatus | undefined => llm?.services?.find((x) => x.id === id);
+  const putServices = (next: LlmService[]) => set({ llmServices: next });
+  const addProvider = (roles: LlmRole[] = []) => {
+    const base = services.length === 0 && (draft.llmUrl || draft.llmModel || draft.visionModel)
+      ? seedFromLegacy(draft)
+      : services;
+    putServices([...base, blankService(roles)]);
+  };
 
-  return (
-    <>
-      <section>
-      <h2>
-        🧠 AI models
-        <label className="toggle toggle--end">
-          <input
-            type="checkbox"
-            checked={draft.llmEnabled === true}
-            onChange={(e) => set({ llmEnabled: e.target.checked })}
-          />{' '}
-          enabled
-        </label>
-      </h2>
-      {configured ? (
-        <p className="hint">
-          Reads scraped listings with the AI models below — a local Ollama, or a hosted service with your own key — and
-          stores what it makes of them <em>beside</em> the scraped values, never over them — so turning this off puts
-          everything back exactly as it was. It runs as its own task, not inside a refresh, because a pass is minutes of
-          inference.
-        </p>
-      ) : (
-        <p className="hint">
-          Reads scraped listings with a local{' '}
-          <a href="https://ollama.com" target="_blank" rel="noreferrer">
-            Ollama
-          </a>{' '}
-          and stores what it makes of them <em>beside</em> the scraped values, never over them — so turning this off puts
-          everything back exactly as it was. It runs as its own task, not inside a refresh, because a pass is minutes of
-          local inference.
-        </p>
-      )}
+  const models = onnxModels?.models ?? [];
+  const selectedOnnx = draft.onnxModel ?? '';
+  const hasSelectedOption = !selectedOnnx || models.some((m) => m.id === selectedOnnx);
 
-      <ServicesBlock
-        draft={draft}
-        set={set}
-        statusOf={statusOf}
-        onCheck={() => void reload()}
-      />
+  const mode: DecisionMode = draft.decisionMode ?? 'escalate';
+  const modeSpec = DECISION_MODES.find((m) => m.value === mode) ?? DECISION_MODES[0];
+  const decisionProviders = services.filter((svc) => svc.roles.includes('decision'));
+  const enabledDecisionProviders = decisionProviders.filter((svc) => svc.enabled && svc.model.trim());
+  const jobs = llm?.availableJobs ?? [];
 
-      {!configured && (
-        <>
-          <div className="formrow">
-            <label>Ollama URL</label>
-            <input
-              value={draft.llmUrl}
-              placeholder="http://localhost:11434"
-              onChange={(e) => set({ llmUrl: e.target.value })}
-            />
-            <button onClick={() => void reload()}>Check</button>
-          </div>
-
-          {llm && !llm.reachable && (
-            <p className="hint hint--error">
-              {llm.problem}. In Docker the host&apos;s Ollama is{' '}
-              <code>http://host.docker.internal:11434</code>, not localhost.
-            </p>
-          )}
-
-          <div className="formrow">
-            <label>Model</label>
-            {llm?.reachable && llm.models.length > 0 ? (
-              <select value={draft.llmModel} onChange={(e) => set({ llmModel: e.target.value })}>
-                <option value="">Choose a model…</option>
-                {llm.models.map((m) => (
-                  <option key={m.name} value={m.name}>
-                    {m.name} ({Math.round(m.size / 1e9)} GB)
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input value={draft.llmModel} onChange={(e) => set({ llmModel: e.target.value })} />
-            )}
-          </div>
-          <p className="hint" style={{ marginTop: -4 }}>
-            A small instruct model is plenty — the answers are short and the schema is
-            enforced. Bigger models are slower per event, not obviously better at this.
-          </p>
-        </>
-      )}
-
-      <div className="formrow">
-        <label>Jobs</label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {jobs.map((job) => (
-            <label className="toggle" key={job.key} style={{ fontWeight: 400 }}>
-              <input
-                type="checkbox"
-                checked={draft.llmJobs.includes(job.key)}
-                onChange={(e) =>
-                  set({
-                    llmJobs: e.target.checked
-                      ? [...draft.llmJobs, job.key]
-                      : draft.llmJobs.filter((j) => j !== job.key),
-                  })
-                }
-              />{' '}
-              <strong>{job.label}</strong> — <span className="hint hint--flush">{job.hint}</span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      <div className="formrow">
-        <label>Every</label>
-        <input
-          type="number"
-          min={5}
-          max={1440}
-          className="input--narrow"
-          value={draft.llmIntervalMinutes}
-          onChange={(e) => set({ llmIntervalMinutes: Number(e.target.value) })}
-        />
-        <span className="hint hint--flush">minutes,</span>
-        <input
-          type="number"
-          min={1}
-          max={500}
-          className="input--narrow"
-          value={draft.llmMaxPerRun}
-          onChange={(e) => set({ llmMaxPerRun: Number(e.target.value) })}
-        />
-        <span className="hint hint--flush">events per pass</span>
-      </div>
-
-      {llm && (
-        <p className="hint" style={{ marginBottom: 6 }}>
-          {!configured && llm.reachable ? `Reachable — ${llm.models.length} models installed. ` : ''}
-          {llm.backlog > 0
-            ? `${llm.backlog} event${llm.backlog === 1 ? '' : 's'} waiting to be read.`
-            : 'Nothing waiting.'}{' '}
-          Run it from the Tasks page.
-        </p>
-      )}
-
-      <ConfirmButton
-        label="Forget what it decided"
-        question={
-          llm?.read
-            ? `Forget what the model made of ${llm.read} event${llm.read === 1 ? '' : 's'}? Nothing scraped is lost, but reading them again takes about ${Math.max(1, Math.round((llm.read * 12) / 60))} min.`
-            : 'Forget every verdict? Nothing scraped is lost.'
-        }
-        confirmLabel="Forget them"
-        onConfirm={() =>
-          void api.llmReset().then((r) => {
-            setMsg(`Forgot ${r.cleared} verdict${r.cleared === 1 ? '' : 's'}; the next pass reconsiders everything.`);
-            void reload();
-          })
-        }
-      />
-      {msg && <p className="hint" style={{ marginBottom: 0 }}>{msg}</p>}
-      </section>
-
-      <VisionSection draft={draft} set={set} llm={llm} reload={() => void reload()} />
-
-      <LlmQueueSection />
-    </>
-  );
-}
-
-/**
- * The services that answer, and how they are picked between.
- *
- * Each card is one place a model is asked. A service is used for whichever of
- * the three jobs it is ticked for; the strategy says which of several takes the
- * next request, and a failing one hands over to the rest.
- */
-function ServicesBlock({
-  draft,
-  set,
-  statusOf,
-  onCheck,
-}: {
-  draft: SettingsType;
-  set: (patch: Partial<SettingsType>) => void;
-  statusOf: (id: string) => LlmServiceStatus | undefined;
-  onCheck: () => void;
-}) {
-  const services = draft.llmServices ?? [];
-  const put = (next: LlmService[]) => set({ llmServices: next });
-  const addService = () => {
-    // The first one added to an install that only had the old fields starts from them.
-    const base = services.length === 0 ? seedFromLegacy(draft) : services;
-    put([...base, blankService()]);
+  const runOnnxNow = async () => {
+    setOnnxBusy(true);
+    setOnnxMsg(null);
+    try {
+      const res = await api.onnxRun(false);
+      if (!res.ok) {
+        setOnnxMsg({ ok: false, text: res.error || res.message || 'Sorting check failed' });
+      } else {
+        const parts: string[] = [];
+        if (res.processed != null) parts.push(`${res.processed} processed`);
+        if (res.scored != null) parts.push(`${res.scored} scored`);
+        if (res.uncertain != null) parts.push(`${res.uncertain} uncertain`);
+        setOnnxMsg({ ok: true, text: res.message || (parts.length ? `Sorting check finished: ${parts.join(', ')}.` : 'Sorting check finished.') });
+        onRefresh();
+      }
+    } catch (e) {
+      setOnnxMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setOnnxBusy(false);
+    }
   };
 
   return (
     <>
-      {services.length > 0 && (
-        <>
-          <div className="formrow">
-            <label>Strategy</label>
-            <select
-              value={draft.llmStrategy ?? 'least_busy'}
-              onChange={(e) => set({ llmStrategy: e.target.value as LlmStrategy })}
-            >
-              <option value="least_busy">Least busy</option>
-              <option value="round_robin">Take turns</option>
-              <option value="random">Random</option>
-            </select>
+      <section>
+        <div className="aistage__head">
+          <h2>
+            <UiIcon icon={Cpu} size={18} /> Built-in Event Sorter
+          </h2>
+          <span className="badge badge--live">Always-on</span>
+        </div>
+        <p className="hint">
+          Runs automatically on every incoming listing on this server to decide whether it is a real event, pick its category, and score its photo appeal. No external AI service is required.
+        </p>
+
+        <div className="formrow">
+          <label htmlFor="onnx-model">Active sorter model</label>
+          <select
+            id="onnx-model"
+            value={selectedOnnx}
+            onChange={(e) => set({ onnxModel: e.target.value })}
+          >
+            <option value="">Auto (latest active model)</option>
+            {!hasSelectedOption && <option value={selectedOnnx}>{selectedOnnx}</option>}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id}{m.active ? ' — active' : ''}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => void runOnnxNow()} disabled={onnxBusy}>
+            {onnxBusy ? 'Checking' : 'Check unscored events'}
+          </button>
+        </div>
+
+        <div className="formrow aithresholds">
+          <label>Uncertain range (low / high)</label>
+          <div className="aithresholds__inputs">
+            <label className="aithresholds__field">
+              <span>Low</span>
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                className="input--narrow"
+                value={draft.onnxUncertainLow ?? 0.35}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (!Number.isNaN(v)) set({ onnxUncertainLow: v });
+                }}
+              />
+            </label>
+            <label className="aithresholds__field">
+              <span>High</span>
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                className="input--narrow"
+                value={draft.onnxUncertainHigh ?? 0.65}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (!Number.isNaN(v)) set({ onnxUncertainHigh: v });
+                }}
+              />
+            </label>
+            <label className="aithresholds__field">
+              <span>Minimum category confidence</span>
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                className="input--narrow"
+                value={draft.onnxCategoryMinConf ?? 0.5}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (!Number.isNaN(v)) set({ onnxCategoryMinConf: v });
+                }}
+              />
+            </label>
           </div>
-          <p className="hint" style={{ marginTop: -4 }}>
-            Which service takes the next request when several can do the same job. If one fails, the others are tried.
-          </p>
-          {services.map((svc) => (
-            <ServiceCard
-              key={svc.id}
-              svc={svc}
-              status={statusOf(svc.id)}
-              update={(next) => put(services.map((x) => (x.id === svc.id ? next : x)))}
-              remove={() => put(services.filter((x) => x.id !== svc.id))}
+        </div>
+        <p className="hint hint--flush">
+          Listings scoring inside this range are marked uncertain and handed to a second-opinion check if enabled.
+        </p>
+
+        {onnxMsg && (
+          <p className={`status-line ${onnxMsg.ok ? 'ok' : 'error'}`}>{onnxMsg.text}</p>
+        )}
+      </section>
+
+      <section>
+        <h2>
+          <UiIcon icon={SlidersHorizontal} size={18} /> Second-Opinion Decision Check
+        </h2>
+        <p className="hint">
+          Controls when external decision models review or override the built-in event sorter.
+        </p>
+
+        <div className="formrow">
+          <label htmlFor="decision-mode">Decision mode</label>
+          <select
+            id="decision-mode"
+            value={mode}
+            onChange={(e) => set({ decisionMode: e.target.value as DecisionMode })}
+          >
+            {DECISION_MODES.map((m) => (
+              <option key={m.value} value={m.value}>{m.label}</option>
+            ))}
+          </select>
+        </div>
+        <p className="hint aihint--tight">{modeSpec.hint}</p>
+
+        <div className="formrow">
+          <label htmlFor="decision-strategy">Provider strategy</label>
+          <select
+            id="decision-strategy"
+            value={draft.llmStrategy ?? 'least_busy'}
+            onChange={(e) => set({ llmStrategy: e.target.value as LlmStrategy })}
+          >
+            <option value="least_busy">Least busy</option>
+            <option value="round_robin">Take turns</option>
+            <option value="random">Random</option>
+          </select>
+        </div>
+
+        <div className="aiprovider-summary">
+          <div className="aiprovider-summary__head">
+            <span className="hint hint--flush">
+              Decision providers ({decisionProviders.length})
+            </span>
+            <button type="button" className="sm" onClick={() => addProvider(['decision'])}>
+              + Add decision provider
+            </button>
+          </div>
+          {decisionProviders.length === 0 ? (
+            <p className="hint hint--flush">
+              No provider has the <em>Decisions</em> role enabled. Add one below or tick <em>Decisions</em> on a provider card.
+            </p>
+          ) : (
+            <div className="aiprovider-summary__list">
+              {decisionProviders.map((svc) => {
+                const st = statusOf(svc.id);
+                return (
+                  <div key={svc.id} className="aiprovider-chip">
+                    <span className={`notify__dot ${st ? (st.reachable ? 'is-ok' : 'is-bad') : ''}`} />
+                    <strong>{svc.label || PROVIDER_NAME[svc.provider]}</strong>
+                    {svc.model && <code>{svc.model}</code>}
+                    {!svc.enabled && <span className="badge">Off</span>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <h2>
+          <UiIcon icon={Sparkles} size={18} /> Text &amp; Flyer Cleanup
+        </h2>
+        <p className="hint">
+          Rewrites messy titles and descriptions, reads venue or price details from flyer images, and keeps scraped originals untouched.
+        </p>
+
+        <div className="aistage__block">
+          <div className="aistage__subhead">
+            <h3>Listing text enrichment</h3>
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={draft.llmEnabled === true}
+                onChange={(e) => set({ llmEnabled: e.target.checked })}
+              />{' '}
+              Enabled
+            </label>
+          </div>
+
+          <div className="formrow">
+            <label>Jobs</label>
+            <div className="stack-1">
+              {jobs.map((job) => (
+                <label className="toggle toggle--plain" key={job.key}>
+                  <input
+                    type="checkbox"
+                    checked={draft.llmJobs.includes(job.key)}
+                    onChange={(e) =>
+                      set({
+                        llmJobs: e.target.checked
+                          ? [...draft.llmJobs, job.key]
+                          : draft.llmJobs.filter((j) => j !== job.key),
+                      })
+                    }
+                  />{' '}
+                  <strong>{job.label}</strong> — <span className="hint hint--flush">{job.hint}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="formrow">
+            <label>Schedule</label>
+            <input
+              type="number"
+              min={5}
+              max={1440}
+              className="input--narrow"
+              value={draft.llmIntervalMinutes}
+              onChange={(e) => set({ llmIntervalMinutes: Number(e.target.value) })}
             />
-          ))}
-        </>
-      )}
-      <div className="notify__actions">
-        <button onClick={addService}>+ Add service</button>
-        {services.length > 0 && <button onClick={onCheck}>Check services</button>}
-      </div>
+            <span className="hint hint--flush">min,</span>
+            <input
+              type="number"
+              min={1}
+              max={500}
+              className="input--narrow"
+              value={draft.llmMaxPerRun}
+              onChange={(e) => set({ llmMaxPerRun: Number(e.target.value) })}
+            />
+            <span className="hint hint--flush">events per pass</span>
+          </div>
+
+          {llm && (
+            <p className="hint mt-1">
+              {llm.backlog > 0
+                ? `${llm.backlog} event${llm.backlog === 1 ? '' : 's'} waiting to be enriched.`
+                : 'No text backlog waiting.'}{' '}
+              Run manually from the Tasks tab.
+            </p>
+          )}
+
+          <ConfirmButton
+            label="Forget what it decided"
+            question={
+              llm?.read
+                ? `Forget what the model made of ${llm.read} event${llm.read === 1 ? '' : 's'}? Nothing scraped is lost.`
+                : 'Forget every verdict? Nothing scraped is lost.'
+            }
+            confirmLabel="Forget them"
+            onConfirm={() =>
+              void api.llmReset().then((r) => {
+                setResetMsg(`Forgot ${r.cleared} verdict${r.cleared === 1 ? '' : 's'}; the next pass reconsiders everything.`);
+                onRefresh();
+              })
+            }
+          />
+          {resetMsg && <p className="hint hint--flush mt-2">{resetMsg}</p>}
+        </div>
+
+        <div className="aistage__block">
+          <div className="aistage__subhead">
+            <h3>
+              <UiIcon icon={Image} size={16} /> Flyer Vision
+            </h3>
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={draft.visionEnabled === true}
+                onChange={(e) => set({ visionEnabled: e.target.checked })}
+              />{' '}
+              Enabled
+            </label>
+          </div>
+          <p className="hint">
+            Reads event flyers using providers ticked for <em>Flyers</em> and fills only missing venue, address, or price fields.
+          </p>
+
+          <div className="formrow">
+            <label>Schedule</label>
+            <input
+              type="number"
+              min={5}
+              max={1440}
+              className="input--narrow"
+              value={draft.visionIntervalMinutes}
+              onChange={(e) => set({ visionIntervalMinutes: Number(e.target.value) })}
+            />
+            <span className="hint hint--flush">min,</span>
+            <input
+              type="number"
+              min={1}
+              max={200}
+              className="input--narrow"
+              value={draft.visionMaxPerRun}
+              onChange={(e) => set({ visionMaxPerRun: Number(e.target.value) })}
+            />
+            <span className="hint hint--flush">flyers per pass</span>
+          </div>
+
+          {llm?.vision && (
+            <p className="hint mt-1">
+              {llm.vision.backlog > 0
+                ? `${llm.vision.backlog} flyer${llm.vision.backlog === 1 ? '' : 's'} missing venue, address, or price.`
+                : 'No flyers queued for reading.'}
+            </p>
+          )}
+
+          <ConfirmButton
+            label="Forget what it read"
+            question={
+              llm?.vision.read
+                ? `Forget ${llm.vision.read} flyer reading${llm.vision.read === 1 ? '' : 's'}? Nothing scraped is lost.`
+                : 'Forget every flyer reading? Nothing scraped is lost.'
+            }
+            confirmLabel="Forget them"
+            onConfirm={() =>
+              void api.visionReset().then((r) => {
+                setVisionMsg(`Forgot ${r.cleared} flyer reading${r.cleared === 1 ? '' : 's'}.`);
+                onRefresh();
+              })
+            }
+          />
+          {visionMsg && <p className="hint hint--flush mt-2">{visionMsg}</p>}
+        </div>
+
+        <div className="aistage__block">
+          <div className="aistage__subhead">
+            <h3>Model providers</h3>
+            <div className="notify__actions mt-0">
+              <button type="button" onClick={() => addProvider([])}>+ Add provider</button>
+              {services.length > 0 && <button type="button" onClick={onRefresh}>Check providers</button>}
+            </div>
+          </div>
+
+          {services.length === 0 ? (
+            <div className="ailegacy-empty">
+              <p className="hint hint--flush">
+                No model providers configured yet. Add a provider for <em>Decisions</em>, <em>Listings</em>, <em>Flyers</em>, or <em>Chat</em>.
+              </p>
+              {(draft.llmUrl || draft.llmModel || draft.visionModel) && (
+                <button
+                  type="button"
+                  className="sm"
+                  onClick={() => putServices(seedFromLegacy(draft))}
+                >
+                  Import legacy Ollama ({draft.llmModel || draft.llmUrl})
+                </button>
+              )}
+            </div>
+          ) : (
+            services.map((svc) => (
+              <ServiceCard
+                key={svc.id}
+                svc={svc}
+                status={statusOf(svc.id)}
+                update={(next) => putServices(services.map((x) => (x.id === svc.id ? next : x)))}
+                remove={() => putServices(services.filter((x) => x.id !== svc.id))}
+              />
+            ))
+          )}
+        </div>
+      </section>
+
+      <DecisionPlayground
+        decisionServices={enabledDecisionProviders}
+        activeOnnxModel={draft.onnxModel || onnxModels?.activeModel || onnxModels?.loadedModel}
+      />
     </>
   );
 }
@@ -343,12 +699,51 @@ function ServiceCard({
   update: (next: LlmService) => void;
   remove: () => void;
 }) {
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const set = (patch: Partial<LlmService>) => update({ ...svc, ...patch });
   const keyed = svc.provider !== 'ollama';
-  const addressed = svc.provider === 'ollama' || svc.provider === 'openai';
+  const addressed = svc.provider in ADDRESS_PLACEHOLDER;
+  const allowedRoles = ROLES_FOR_PROVIDER[svc.provider] ?? ['text', 'vision', 'chat'];
   const listId = `llm-models-${svc.id}`;
   const toggleRole = (role: LlmRole, on: boolean) =>
-    set({ roles: ROLE_LABEL.map(([r]) => r).filter((r) => (r === role ? on : svc.roles.includes(r))) });
+    set({ roles: ROLE_LABEL.map(([r]) => r).filter((r) => allowedRoles.includes(r) && (r === role ? on : svc.roles.includes(r))) });
+
+  const changeProvider = (nextProvider: ProviderId) => {
+    const allowed = ROLES_FOR_PROVIDER[nextProvider];
+    const kept = svc.roles.filter((r) => allowed.includes(r));
+    const roles = nextProvider === 'systemone' ? (['decision'] as LlmRole[]) : kept;
+    setTestResult(null);
+    set({ provider: nextProvider, roles });
+  };
+
+  const runDecisionTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await api.llmDecideTest(svc.id);
+      if (!res.ok) {
+        setTestResult({ ok: false, text: res.error || res.message || 'Decision test failed' });
+      } else {
+        const isEv = res.answers?.is_event;
+        const cat = res.answers?.category;
+        const score = res.answers?.photo_appeal;
+        const parts: string[] = [];
+        if (isEv?.probability != null) parts.push(`event: ${Math.round(isEv.probability * 100)}%`);
+        if (cat?.choice) parts.push(`category: ${cat.choice}`);
+        if (score?.normalized != null) parts.push(`photo: ${Math.round(score.normalized * 100)}`);
+        const ms = res.latencyMs != null ? ` in ${res.latencyMs}ms` : '';
+        setTestResult({
+          ok: true,
+          text: `${res.model || svc.model}${ms}${parts.length ? ` — ${parts.join(', ')}` : ''}`,
+        });
+      }
+    } catch (err) {
+      setTestResult({ ok: false, text: (err as Error).message });
+    } finally {
+      setTesting(false);
+    }
+  };
 
   return (
     <details className="notify__target" open={!svc.model}>
@@ -356,6 +751,11 @@ function ServiceCard({
         <span className={`notify__dot ${status ? (status.reachable ? 'is-ok' : 'is-bad') : ''}`} />
         <strong>{svc.label || PROVIDER_NAME[svc.provider]}</strong>
         {svc.model && <span>· {svc.model}</span>}
+        <span className="aisvc__roles">
+          {svc.roles.map((r) => (
+            <span key={r} className="badge">{r}</span>
+          ))}
+        </span>
         {!svc.enabled && <span className="hint">(off)</span>}
       </summary>
 
@@ -376,14 +776,14 @@ function ServiceCard({
         )}
       </div>
       {svc.provider === 'openai' && (
-        <p className="hint" style={{ marginTop: -4 }}>
+        <p className="hint aihint--tight">
           Thinking off asks the model to answer without reasoning first (OpenAI-compatible servers such as Strata, vLLM, llama.cpp).
         </p>
       )}
 
       <div className="formrow">
         <label>Provider</label>
-        <select value={svc.provider} onChange={(e) => set({ provider: e.target.value as ProviderId })}>
+        <select value={svc.provider} onChange={(e) => changeProvider(e.target.value as ProviderId)}>
           {(Object.keys(PROVIDER_LABEL) as ProviderId[]).map((p) => (
             <option key={p} value={p}>
               {PROVIDER_LABEL[p]}
@@ -397,14 +797,32 @@ function ServiceCard({
           <label>Address</label>
           <input
             value={svc.baseUrl}
-            placeholder={svc.provider === 'ollama' ? 'http://localhost:11434' : 'https://api.openai.com/v1'}
+            placeholder={ADDRESS_PLACEHOLDER[svc.provider] ?? ''}
             onChange={(e) => set({ baseUrl: e.target.value })}
           />
         </div>
       )}
       {svc.provider === 'openai' && (
-        <p className="hint" style={{ marginTop: -4 }}>
-          Blank is OpenAI itself; change it for OpenRouter, LM Studio, vLLM…
+        <p className="hint aihint--tight">
+          Blank is OpenAI itself; change it for LM Studio, vLLM, or any OpenAI / System One gateway.
+        </p>
+      )}
+      {svc.provider === 'openrouter' && (
+        <p className="hint aihint--tight">
+          Uses OpenRouter&apos;s System One / Decisions API for models like <code>typesafe/jev-1.13</code> or{' '}
+          <code>microsoft/microsoft-decision-1.1</code>, and chat completions for generative models.
+        </p>
+      )}
+      {svc.provider === 'opencode' && (
+        <p className="hint aihint--tight">
+          Uses OpenCode Zen&apos;s <code>/zen/v1/systemone</code> endpoint for Jev decision models (e.g.{' '}
+          <code>jev-1.13</code>, <code>jev-1.13-free</code>). API key is optional for free routes.
+        </p>
+      )}
+      {svc.provider === 'systemone' && (
+        <p className="hint aihint--tight">
+          Any local or hosted System One / Decisions server (local Ollama <code>/v1/systemone</code>, TypeSafe API,
+          vLLM, or a custom gateway). Paste either the root URL or the full <code>/systemone</code> / <code>/decisions</code> URL.
         </p>
       )}
 
@@ -420,14 +838,16 @@ function ServiceCard({
                 ? 'will be removed on save'
                 : svc.apiKeySet
                   ? 'Key saved — leave blank to keep'
-                  : 'Paste the key'
+                  : KEY_OPTIONAL.has(svc.provider) || (svc.provider === 'openai' && svc.baseUrl.trim() !== '')
+                    ? 'Optional for local / free endpoints'
+                    : 'Paste the key'
             }
             onChange={(e) => set({ apiKey: e.target.value })}
           />
           {svc.apiKey === null ? (
-            <button onClick={() => set({ apiKey: '' })}>Keep</button>
+            <button type="button" onClick={() => set({ apiKey: '' })}>Keep</button>
           ) : svc.apiKeySet ? (
-            <button className="danger" onClick={() => set({ apiKey: null })}>Remove key</button>
+            <button type="button" className="danger" onClick={() => set({ apiKey: null })}>Remove key</button>
           ) : null}
         </div>
       )}
@@ -437,7 +857,7 @@ function ServiceCard({
         <input
           value={svc.model}
           list={listId}
-          placeholder={svc.provider === 'ollama' ? 'e.g. qwen3:8b' : 'model name'}
+          placeholder={MODEL_PLACEHOLDER[svc.provider]}
           onChange={(e) => set({ model: e.target.value })}
         />
         <datalist id={listId}>
@@ -451,9 +871,9 @@ function ServiceCard({
 
       <div className="formrow">
         <label>Used for</label>
-        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-          {ROLE_LABEL.map(([role, label]) => (
-            <label className="toggle" key={role} style={{ fontWeight: 400 }}>
+        <div className="aisvc__role-checks">
+          {ROLE_LABEL.filter(([role]) => allowedRoles.includes(role)).map(([role, label]) => (
+            <label className="toggle toggle--plain" key={role}>
               <input
                 type="checkbox"
                 checked={svc.roles.includes(role)}
@@ -465,12 +885,31 @@ function ServiceCard({
         </div>
       </div>
 
+      {svc.provider === 'ollama' && svc.roles.includes('decision') && (
+        <p className="hint aihint--tight">
+          Local Ollama decision models (such as <code>nimble</code>, <code>tev1</code>, or <code>clef</code>) are called
+          via Ollama&apos;s native <code>/v1/systemone</code> endpoint.
+        </p>
+      )}
+
       {svc.enabled && (
         <ServiceStatusLine svc={svc} status={status} />
       )}
 
+      {testResult && (
+        <p className={`hint mt-1 ${testResult.ok ? '' : 'hint--error'}`}>
+          {testResult.ok && <><UiIcon icon={Check} size={14} />{' '}</>}
+          {testResult.text}
+        </p>
+      )}
+
       <div className="notify__actions">
-        <button className="notify__remove" onClick={remove}>
+        {svc.enabled && svc.roles.includes('decision') && svc.model.trim() && (
+          <button type="button" onClick={() => void runDecisionTest()} disabled={testing}>
+            {testing ? 'Testing decision' : 'Test decision'}
+          </button>
+        )}
+        <button type="button" className="notify__remove" onClick={remove}>
           Remove service
         </button>
       </div>
@@ -480,8 +919,9 @@ function ServiceCard({
 
 /** What the server found when it asked the service: reachable, its model, or why not. */
 function ServiceStatusLine({ svc, status }: { svc: LlmService; status: LlmServiceStatus | undefined }) {
+  const needsKey = !KEY_OPTIONAL.has(svc.provider) && !(svc.provider === 'openai' && svc.baseUrl.trim() !== '');
   if (!status) {
-    return svc.provider !== 'ollama' && !svc.apiKeySet && !svc.apiKey ? (
+    return needsKey && !svc.apiKeySet && !svc.apiKey ? (
       <p className="hint hint--error">Needs an API key.</p>
     ) : (
       <p className="hint">Save to check this service.</p>
@@ -506,6 +946,9 @@ function ServiceStatusLine({ svc, status }: { svc: LlmService; status: LlmServic
       </p>
     );
   }
+  if (status.models.length === 0 && (svc.provider === 'systemone' || svc.provider === 'opencode')) {
+    return <p className="hint">Reachable — save and click Test decision to verify the model.</p>;
+  }
   return (
     <p className="hint">
       Reachable — {status.models.length} model{status.models.length === 1 ? '' : 's'}
@@ -514,139 +957,55 @@ function ServiceStatusLine({ svc, status }: { svc: LlmService; status: LlmServic
   );
 }
 
-/**
- * The flyer reader.
- *
- * Its own model rather than a fifth job on the text pass. The models that read
- * an image are not the ones that write well, a flyer costs four times what a
- * description does, and the two fail in unrelated ways — so they are switched
- * on, scheduled and reset separately.
- */
-function VisionSection({
-  draft,
-  set,
-  llm,
-  reload,
-}: {
-  draft: SettingsType;
-  set: (patch: Partial<SettingsType>) => void;
-  llm: LlmStatus | null;
-  reload: () => void;
-}) {
-  const [msg, setMsg] = useState('');
-  const configured = (draft.llmServices ?? []).length > 0;
+function OnnxQueueBadge({ item }: { item: LlmQueueItem }) {
+  const prob = item.onnx_is_event_prob;
+  const uncertain = Boolean(item.onnx_uncertain);
+  if (prob == null && !item.onnx_category && item.onnx_photo_score == null) {
+    return <span className="hint hint--flush">—</span>;
+  }
+  const pct = prob != null ? Math.round(prob * 100) : null;
+  const tone = uncertain ? 'badge--accent' : pct != null && pct >= 50 ? 'badge--live' : 'badge--danger';
+
   return (
-    <section>
-      <h2>
-        🖼 Flyer reading
-        <label className="toggle toggle--end">
-          <input
-            type="checkbox"
-            checked={draft.visionEnabled === true}
-            onChange={(e) => set({ visionEnabled: e.target.checked })}
-          />{' '}
-          enabled
-        </label>
-      </h2>
-      <p className="hint">
-        Most listings arrive with a flyer, and for the ones scraped from organiser
-        posts the venue, street and price are printed on it rather than written
-        anywhere a parser can reach. This reads them, and fills only the fields
-        the listing left blank.
-      </p>
-
-      {configured ? (
-        <p className="hint" style={{ marginTop: 0 }}>
-          Flyers go to the services above that are ticked for <em>Flyers</em>. Each has to be a model that can see — a
-          text model will answer nothing, or nonsense.
-        </p>
-      ) : (
-        <>
-          <div className="formrow">
-            <label>Vision model</label>
-            {llm?.reachable && llm.models.length > 0 ? (
-              <select value={draft.visionModel} onChange={(e) => set({ visionModel: e.target.value })}>
-                <option value="">Choose a model…</option>
-                {llm.models.map((m) => (
-                  <option key={m.name} value={m.name}>
-                    {m.name} ({Math.round(m.size / 1e9)} GB)
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input value={draft.visionModel} onChange={(e) => set({ visionModel: e.target.value })} />
-            )}
-          </div>
-          <p className="hint" style={{ marginTop: -4 }}>
-            It has to be a model that can see — a text model will answer nothing, or
-            nonsense. Uses the same Ollama as above.
-          </p>
-        </>
-      )}
-
-      <div className="formrow">
-        <label>Every</label>
-        <input
-          type="number"
-          min={5}
-          max={1440}
-          className="input--narrow"
-          value={draft.visionIntervalMinutes}
-          onChange={(e) => set({ visionIntervalMinutes: Number(e.target.value) })}
-        />
-        <span className="hint hint--flush">minutes,</span>
-        <input
-          type="number"
-          min={1}
-          max={200}
-          className="input--narrow"
-          value={draft.visionMaxPerRun}
-          onChange={(e) => set({ visionMaxPerRun: Number(e.target.value) })}
-        />
-        <span className="hint hint--flush">flyers per pass</span>
+    <div className="evq-onnx">
+      <div className="evq-onnx__badges">
+        {pct != null && (
+          <span className={`badge ${tone} evq-mono`} title={item.onnx_not_event_reason || item.onnx_model || undefined}>
+            {pct}%
+          </span>
+        )}
+        {uncertain && <span className="badge badge--accent">Uncertain</span>}
       </div>
-
-      {llm?.vision && (
-        <p className="hint" style={{ marginBottom: 6 }}>
-          {llm.vision.backlog > 0
-            ? `${llm.vision.backlog} flyer${llm.vision.backlog === 1 ? '' : 's'} worth reading — that is only the events still missing a venue, address or price.`
-            : 'No flyers worth reading: nothing is missing a venue, address or price.'}{' '}
-          Around 15–25 seconds each. Run it from the Tasks tab.
-        </p>
+      {(item.onnx_category || item.onnx_latency_ms != null) && (
+        <div className="evq-onnx__meta">
+          {item.onnx_category && (
+            <span>
+              {item.onnx_category}
+              {item.onnx_category_conf != null ? ` (${Math.round(item.onnx_category_conf * 100)}%)` : ''}
+            </span>
+          )}
+          {item.onnx_latency_ms != null && (
+            <span className="evq-mono">{Math.round(item.onnx_latency_ms)} ms</span>
+          )}
+        </div>
       )}
-
-      <ConfirmButton
-        label="Forget what it read"
-        question={
-          llm?.vision.read
-            ? `Forget ${llm.vision.read} flyer reading${llm.vision.read === 1 ? '' : 's'}? Nothing scraped is lost, but reading them again takes about ${Math.max(1, Math.round((llm.vision.read * 10) / 60))} min.`
-            : 'Forget every flyer reading? Nothing scraped is lost.'
-        }
-        confirmLabel="Forget them"
-        onConfirm={() =>
-          void api.visionReset().then((r) => {
-            setMsg(`Forgot ${r.cleared} flyer reading${r.cleared === 1 ? '' : 's'}.`);
-            reload();
-          })
-        }
-      />
-      {msg && <p className="hint" style={{ marginBottom: 0 }}>{msg}</p>}
-    </section>
+    </div>
   );
 }
 
 /**
- * Events currently waiting for or recently checked by the local model.
- *
- * Shows the raw queued events in the database so the user can verify
- * that crawled and scraped events are actually being put in, and inspect
- * their vetting verdicts.
+ * Events currently waiting for or recently checked by the built-in sorter and optional AI cleanup.
  */
-function LlmQueueSection() {
+function LlmQueueSection({
+  filter,
+  setFilter,
+}: {
+  filter: QueueFilter;
+  setFilter: (next: QueueFilter) => void;
+}) {
   const [queue, setQueue] = useState<LlmQueueItem[]>([]);
   const [totalWaiting, setTotalWaiting] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'vetted'>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [running, setRunning] = useState(false);
@@ -668,6 +1027,10 @@ function LlmQueueSection() {
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [filter]);
 
   const runCheck = async () => {
     setRunning(true);
@@ -701,94 +1064,101 @@ function LlmQueueSection() {
   return (
     <section>
       <h2>
-        📋 Events queued to be checked
+        <UiIcon icon={ClipboardList} size={18} /> Events queued to be checked
         {totalWaiting > 0 && (
-          <span className="badge" style={{ marginLeft: 8, fontSize: '0.8rem', verticalAlign: 'middle' }}>
+          <span className="badge badge--accent evq-waiting">
             {totalWaiting} waiting
           </span>
         )}
       </h2>
       <p className="hint">
-        Raw events stored in the database waiting for or processed by the local model.
-        Use this to verify that events from the crawler and other sources are being ingested.
+        Listings waiting for or recently checked by the built-in sorter and optional AI cleanup.
       </p>
 
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+      <div className="evq-toolbar">
         <input
           type="search"
-          placeholder="Filter by title, venue, source…"
+          className="evq-toolbar__search"
+          placeholder="Filter by title, venue, source"
           value={search}
           onChange={(e) => { setSearch(e.target.value); setPage(0); }}
-          style={{ maxWidth: 280 }}
         />
-        <select value={filter} onChange={(e) => { setFilter(e.target.value as 'all' | 'pending' | 'vetted'); setPage(0); }}>
+        <select
+          className="evq-toolbar__filter"
+          value={filter}
+          onChange={(e) => { setFilter(e.target.value as QueueFilter); setPage(0); }}
+        >
           <option value="all">All ({queue.length})</option>
           <option value="pending">Waiting to be checked</option>
-          <option value="vetted">Already checked / enriched</option>
+          <option value="vetted">Already checked / cleaned</option>
+          <option value="uncertain">Borderline / uncertain</option>
+          <option value="disagreed">Disagreed with review</option>
         </select>
-        <button onClick={() => void loadQueue()} disabled={loading}>
-          {loading ? 'Refreshing…' : '↻ Refresh'}
+        <button type="button" onClick={() => void loadQueue()} disabled={loading}>
+          {loading ? 'Refreshing' : <><UiIcon icon={RefreshCw} size={16} /> Refresh</>}
         </button>
-        <button className="primary" onClick={() => void runCheck()} disabled={running}>
-          {running ? 'Starting…' : '▶ Run check now'}
+        <button type="button" className="primary" onClick={() => void runCheck()} disabled={running}>
+          {running ? 'Starting' : 'Run check now'}
         </button>
         {runMsg && <span className="hint hint--flush">{runMsg}</span>}
       </div>
 
       {displayed.length === 0 ? (
-        <p className="hint">{loading ? 'Loading queue…' : 'No queued events match.'}</p>
+        <p className="hint">{loading ? 'Loading queue' : 'No queued events match.'}</p>
       ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table className="crawltable crawltable--wide" style={{ width: '100%', fontSize: '0.85rem' }}>
+        <div className="evq-tablewrap">
+          <table className="crawltable crawltable--wide evq-table">
             <thead>
               <tr>
-                <th style={{ width: 90 }}>Source</th>
+                <th className="evq-col-source">Source</th>
                 <th>When</th>
                 <th>Title</th>
                 <th>Where</th>
-                <th style={{ width: 140 }}>Status</th>
+                <th className="evq-col-onnx">Built-in check</th>
+                <th className="evq-col-status">Status</th>
               </tr>
             </thead>
             <tbody>
               {displayed.map((item) => (
                 <tr key={item.id}>
                   <td>
-                    <span className="badge" style={{ fontSize: '0.75rem', padding: '2px 6px' }}>
-                      {item.source}
-                    </span>
+                    <span className="badge evq-source-badge">{item.source}</span>
                   </td>
-                  <td className="crawltable__when" style={{ whiteSpace: 'nowrap', fontSize: '0.8rem' }}>
+                  <td className="crawltable__when evq-when">
                     {new Date(item.startTime).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                   </td>
                   <td>
                     {item.url ? (
-                      <a href={safeHref(item.url)} target="_blank" rel="noreferrer" style={{ fontWeight: 500 }}>
+                      <a href={safeHref(item.url)} target="_blank" rel="noreferrer" className="evq-title">
                         {item.title}
                       </a>
                     ) : (
-                      <span style={{ fontWeight: 500 }}>{item.title}</span>
+                      <span className="evq-title">{item.title}</span>
                     )}
                   </td>
-                  <td style={{ color: 'var(--muted)', fontSize: '0.8rem' }}>
+                  <td className="evq-where">
                     {[item.venueName, item.address].filter(Boolean).join(' · ') || '—'}
                   </td>
                   <td>
+                    <OnnxQueueBadge item={item} />
+                  </td>
+                  <td>
                     {item.status === 'waiting' && (
-                      <span style={{ color: 'var(--accent, #38bdf8)' }}>⏳ Waiting</span>
+                      <span className="evq-status evq-status--waiting"><UiIcon icon={Clock} size={14} /> Waiting</span>
                     )}
                     {item.status === 'accepted' && (
-                      <span style={{ color: 'var(--green, #4ade80)' }}>✓ Event</span>
+                      <span className="evq-status evq-status--ok"><UiIcon icon={Check} size={14} /> Event</span>
                     )}
                     {item.status === 'rejected' && (
-                      <span style={{ color: 'var(--red, #f87171)' }} title={item.vetNote}>
-                        ✕ Not event
+                      <span className="evq-status evq-status--rejected" title={item.vetNote}>
+                        <UiIcon icon={X} size={14} /> Not event
                       </span>
                     )}
                     {item.status === 'enriched' && (
-                      <span style={{ color: 'var(--green, #4ade80)' }}>✓ Enriched</span>
+                      <span className="evq-status evq-status--ok"><UiIcon icon={Check} size={14} /> Enriched</span>
                     )}
                     {item.status === 'failed' && (
-                      <span style={{ color: 'var(--muted)' }}>⚠ Failed</span>
+                      <span className="evq-status evq-status--failed"><UiIcon icon={AlertTriangle} size={14} /> Failed</span>
                     )}
                   </td>
                 </tr>
@@ -797,14 +1167,14 @@ function LlmQueueSection() {
           </table>
 
           {pages > 1 && (
-            <div className="pager" style={{ marginTop: 8 }}>
-              <button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+            <div className="pager">
+              <button type="button" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
                 ‹ Prev
               </button>
-              <span className="hint">
+              <span className="hint hint--flush">
                 {page + 1} of {pages} ({filtered.length} events)
               </span>
-              <button disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
+              <button type="button" disabled={page >= pages - 1} onClick={() => setPage((p) => p + 1)}>
                 Next ›
               </button>
             </div>

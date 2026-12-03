@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Activity, AlertTriangle, Bell, Check as CheckIcon, UiIcon } from '../../components/UiIcon.js';
 import { api, LlmStatus, NotifyStatus, NotifyTarget, Settings as SettingsType } from './api.js';
 import { SaveBar, SetUpNotice, useEventSettings } from './shared.js';
 
@@ -146,7 +147,7 @@ function TargetCard({ target, update, remove, places, categories, status, dirty,
             className={`hint notify__last${status.ok ? '' : ' is-bad'}`}
             title={`${status.message} — ${new Date(status.at).toLocaleString()}`}
           >
-            {status.ok ? '' : '⚠ '}{status.message} · {new Date(status.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+            {!status.ok && <><UiIcon icon={AlertTriangle} size={14} />{' '}</>}{status.message} · {new Date(status.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
           </span>
         )}
       </summary>
@@ -301,7 +302,7 @@ function TargetCard({ target, update, remove, places, categories, status, dirty,
           {venues.length ? (
             <Chips options={venues} picked={tr.busy.venues} onChange={(v) => trig('busy', { venues: v })} />
           ) : (
-            <p className="hint">No places sampled yet: switch on Venue density under Density and let it run once.</p>
+            <p className="hint">No places sampled. Switch on Venue density under Density and let it run once.</p>
           )}
         </>
       )}
@@ -364,7 +365,7 @@ function TargetCard({ target, update, remove, places, categories, status, dirty,
 export default function Notify() {
   const s = useEventSettings();
   if (s.notSetUp) return <SetUpNotice />;
-  if (!s.draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading…</p>;
+  if (!s.draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading</p>;
   return (
     <>
       <NotifyPanel draft={s.draft} set={s.set} dirty={s.dirty} save={() => s.save()} />
@@ -422,7 +423,7 @@ function NotifyPanel({ draft, set, dirty, save }: {
   return (
     <>
       <section>
-        <h2>🔔 Notifications</h2>
+        <h2><UiIcon icon={Bell} size={18} /> Notifications</h2>
         <p className="hint">
           Tell a Discord channel or a Matrix room about events. Each target has its own triggers and filters;
           checked every five minutes by the <em>Send notifications</em> task.
@@ -503,13 +504,13 @@ function NotifyPanel({ draft, set, dirty, save }: {
         {/* How it is getting on, after the fields that decide it. */}
         {m && (
           <div className={`status-line ${m.state === 'running' ? 'ok' : m.state === 'error' ? 'error' : ''}`}>
-            ● {m.state === 'running' ? `Connected as ${m.userId}, in ${m.rooms} room${m.rooms === 1 ? '' : 's'}` : m.state}
+            <UiIcon icon={Activity} size={14} /> {m.state === 'running' ? `Connected as ${m.userId}, in ${m.rooms} room${m.rooms === 1 ? '' : 's'}` : m.state}
             {m.lastError && ` — ${m.lastError}`}
           </div>
         )}
         {(m?.ignoredInvites ?? []).map((i) => (
           <div key={i.roomId} className="status-line error">
-            ⚠ Invited to {i.roomId} by {i.from}, who is not on the allowed list, so it did not join.{' '}
+            <UiIcon icon={AlertTriangle} size={14} /> Invited to {i.roomId} by {i.from}, who is not on the allowed list, so it did not join.{' '}
             {!bot.allowedUsers.includes(i.from) && (
               <button className="linky" onClick={() => setBot({ allowedUsers: [...bot.allowedUsers, i.from] })}>
                 Allow {i.from}
@@ -519,7 +520,7 @@ function NotifyPanel({ draft, set, dirty, save }: {
           </div>
         ))}
         {bot.enabled && bot.allowedUsers.length === 0 && !(m?.ignoredInvites ?? []).length && (
-          <div className="status-line">No accounts are allowed yet, so it will not accept any invite. Add yours above.</div>
+          <div className="status-line">No accounts are allowed, so it will not accept any invite. Add yours above.</div>
         )}
 
         {(m?.joinedRooms ?? []).length > 0 && (
@@ -532,7 +533,7 @@ function NotifyPanel({ draft, set, dirty, save }: {
                   <span className="notify__room-name">{r.name || 'Unnamed room'}</span>
                   <code className="notify__room-id" title={r.roomId}>{r.roomId}</code>
                   {has ? (
-                    <span className="notify__room-state">✓ Set up above</span>
+                    <span className="notify__room-state"><UiIcon icon={CheckIcon} size={14} /> Set up above</span>
                   ) : (
                     <button
                       onClick={() =>

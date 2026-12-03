@@ -1,18 +1,19 @@
 import { config } from './config.js';
-import { BlockedError, FetchError, fetchPage, permitted } from './fetch.js';
+import { BlockedError, FetchError, fetchPage, permitted, robotsFor } from './fetch.js';
 import {
   eventFromPost, facebookEventIds, facebookEventsUrl, instagramPost, instagramProfilePosts, postUrl, SOCIAL_SITES,
   SocialLink, socialKind, socialLinksFrom, titleOf,
 } from './extract/social.js';
-import { eventsFromHtml } from './extract/jsonld.js';
+import { eventsFromHtml, hasDatedEvent } from './extract/jsonld.js';
 import { eventsFromMicrodata } from './extract/microdata.js';
-import { eventsFromLanguage } from './extract/language.js';
-import { crawlableLinks, feedsFrom } from './extract/links.js';
+import { eventsFromEmbedded } from './extract/embedded.js';
+import { eventsFromLanguage, pageDefaults } from './extract/language.js';import { crawlableLinks, feedsFrom, looksLikeEventHub, nextPageLinks, relatedSiteLinks } from './extract/links.js';
 import { Interest } from './queries.js';
 import { seedFrom } from './seeds.js';
+import { discoverSitemaps } from './sitemap.js';
 import * as store from './store.js';
 import { CrawledEvent } from './types.js';
-import { isSkippedHost, normalizeUrl, siteOf } from './urls.js';
+import { hasNonEnglishHtmlLang, isNonEnglishLocaleUrl, isSkippedHost, normalizeUrl, siteOf } from './urls.js';
 
 /**
  * One pass of the crawl.
@@ -57,13 +58,64 @@ export const hasWork = (): boolean => knownInterests().length > 0 || store.listS
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+async function extractPageEvents(html: string, url: string): Promise<CrawledEvent[]> {
+  let found = eventsFromHtml(html, url);
+  // A page whose structured event is already past must not fall through to
+  // reading its prose: the body also carries the site's other events, and the
+  // first date in it is then another listing's. The past event is simply not
+  // this crawl's to keep. Only a page with no dated event at all gets guessed.
+  if (found.length === 0 && !hasDatedEvent(html)) found = eventsFromMicrodata(html, url);
+  if (found.length === 0 && !hasDatedEvent(html)) found = eventsFromEmbedded(html, url);
+  if (found.length === 0 && !hasDatedEvent(html)) {
+    const areas = knownInterests().map((i) => i.city);
+    const llmConfig = { ollamaUrl: config.ollamaUrl, llmModel: config.llmModel };
+    found = await eventsFromLanguage(html, url, areas, new Date(), llmConfig);
+  }
+  // Structured data often omits the flyer image and price that the page's own
+  // metadata carries. Fill them only when the page holds one event: on a
+  // listing page the hero image belongs to the page, not to each listing.
+  if (found.length === 1) {
+    const page = pageDefaults(html, url);
+    const event = found[0];
+    if (!event.imageUrl && page.imageUrl) event.imageUrl = page.imageUrl;
+    if (!event.priceText && page.priceText) event.priceText = page.priceText;
+    if (!event.description && page.description) event.description = page.description;
+  }
+  return found;
+}
+
 /** Pages whose links are worth following — a site that has never produced an event still gets one hop. */
-function shouldFollow(depth: number, events: number): boolean {
+function shouldFollow(depth: number, events: number, hub: boolean): boolean {
   if (depth >= config.maxDepth) return false;
   // A page that yielded events is a listing worth expanding. A page that did
   // not still gets followed at depth 0, because a site's front page rarely
-  // carries the events itself and always links to the page that does.
-  return events > 0 || depth === 0;
+  // carries the events itself and always links to the page that does. A hub is
+  // followed even when its listings are rendered without parseable dates.
+  return events > 0 || depth === 0 || hub;
+}
+
+/**
+ * Read a site's sitemaps once a week and put what they name into the frontier.
+ *
+ * Called from the first page read on a site. `sitemapTried` is marked before
+ * the fetch so two concurrent pages cannot both do it, and a site whose
+ * sitemaps are broken waits out the week rather than being retried every cycle.
+ */
+async function queueSiteSitemaps(site: string, sampleUrl: string, lines: string[]): Promise<void> {
+  if (store.sitemapTried(site)) return;
+  store.markSitemapTried(site, 0);
+  try {
+    const rules = await robotsFor(site, sampleUrl);
+    const found = await discoverSitemaps({ sampleUrl, knownSitemaps: rules.sitemaps });
+    let added = 0;
+    for (const page of found.pages) if (store.offer(page.url, 1, page.score + 3)) added++;
+    store.markSitemapTried(site, found.urls);
+    if (lines.length < 40 && found.files > 0) {
+      lines.push(`  sitemap ${site}: ${found.urls} urls, ${added} queued`);
+    }
+  } catch {
+    // A broken sitemap is not a failed page. The week's wait is enough.
+  }
 }
 
 async function crawlOne(
@@ -72,6 +124,11 @@ async function crawlOne(
   report: CycleReport,
   perSite: Map<string, number>
 ): Promise<void> {
+  if (isNonEnglishLocaleUrl(url)) {
+    store.markFailed(url, 'non-English locale URL', true);
+    return;
+  }
+
   // Instagram and Facebook go their own way: see readSocial.
   const social = config.social ? socialKind(url) : null;
   if (social?.kind === 'facebook-event') {
@@ -107,16 +164,13 @@ async function crawlOne(
     return;
   }
 
-  let found = eventsFromHtml(page.html, page.url);
-  if (found.length === 0) {
-    found = eventsFromMicrodata(page.html, page.url);
+  if (isNonEnglishLocaleUrl(page.url) || hasNonEnglishHtmlLang(page.html)) {
+    store.markFailed(url, 'non-English page', true);
+    report.fetched++;
+    return;
   }
-  if (found.length === 0) {
-    const now = new Date();
-    const areas = knownInterests().map((i) => i.city);
-    const llmConfig = { ollamaUrl: config.ollamaUrl, llmModel: config.llmModel };
-    found = await eventsFromLanguage(page.html, page.url, areas, now, llmConfig);
-  }
+
+  const found = await extractPageEvents(page.html, page.url);
   let fresh = 0;
   for (const event of found) if (store.keep(event)) fresh++;
   report.events += found.length;
@@ -131,13 +185,25 @@ async function crawlOne(
   // site's own links are, but where most small events are actually announced.
   if (config.social) for (const link of socialLinksFrom(page.html, page.url)) store.offerSocial(link, page.url);
 
-  if (shouldFollow(depth, found.length)) {
+  const hub = looksLikeEventHub(page.html, page.url);
+  if (shouldFollow(depth, found.length, hub)) {
     const budget = config.maxPagesPerSite - (perSite.get(site) ?? 0);
     for (const link of crawlableLinks(page.html, page.url).slice(0, Math.max(0, budget))) {
-      if (isSkippedHost(link.url)) continue;
+      if (isSkippedHost(link.url) || isNonEnglishLocaleUrl(link.url)) continue;
       store.offer(link.url, depth + 1, link.score);
     }
+
+    // A calendar's next pages are often scored as plumbing; queue them by name.
+    for (const next of nextPageLinks(page.html, page.url)) store.offer(next, depth + 1, 9);
+
+    // A listing that yielded events may point at the council, club or promoter
+    // holding the canonical page. One or two of those, not a tour of the web.
+    if (found.length > 0) {
+      for (const related of relatedSiteLinks(page.html, page.url)) store.offer(related, 1, 7);
+    }
   }
+
+  await queueSiteSitemaps(site, page.url, report.lines);
 
   store.markDone(url, found.length, '', fresh);
 }
@@ -353,16 +419,7 @@ export async function crawlUrlNow(raw: string): Promise<PageReport> {
     return { url, ok: false, message: `Could not read it: ${(err as Error).message}`, ...nothing };
   }
 
-  let events = eventsFromHtml(page.html, page.url);
-  if (events.length === 0) {
-    events = eventsFromMicrodata(page.html, page.url);
-  }
-  if (events.length === 0) {
-    const now = new Date();
-    const areas = knownInterests().map((i) => i.city);
-    const llmConfig = { ollamaUrl: config.ollamaUrl, llmModel: config.llmModel };
-    events = await eventsFromLanguage(page.html, page.url, areas, now, llmConfig);
-  }
+  const events = await extractPageEvents(page.html, page.url);
   let fresh = 0;
   for (const event of events) if (store.keep(event)) fresh++;
   const feeds = feedsFrom(page.html, page.url);
@@ -370,6 +427,9 @@ export async function crawlUrlNow(raw: string): Promise<PageReport> {
   if (config.social) for (const link of socialLinksFrom(page.html, page.url)) store.offerSocial(link, page.url);
   const links = crawlableLinks(page.html, page.url, config.maxPagesPerSite).filter((l) => !isSkippedHost(l.url));
   for (const link of links) store.offer(link.url, 1, link.score);
+  for (const next of nextPageLinks(page.html, page.url)) store.offer(next, 1, 9);
+  if (events.length > 0) for (const related of relatedSiteLinks(page.html, page.url)) store.offer(related, 1, 7);
+  await queueSiteSitemaps(siteOf(page.url), page.url, []);
   store.markDone(url, events.length, '', fresh);
 
   return {

@@ -4,7 +4,7 @@ import { api, type Report, type SpotSuggestion, type User } from '../api.js';
 import { ago } from '../ago.js';
 
 /** Kinds where "Hide" does something; for the rest it only settles the report. */
-const HIDES = new Set(['post', 'comment', 'chat', 'community_event']);
+const HIDES = new Set(['community_event']);
 
 /** The reports queue and the spots people have suggested, for admins and moderators. Everything shown was written by a user and is rendered as plain text. */
 export default function Moderation({ user }: { user: User | null }) {
@@ -47,14 +47,14 @@ export default function Moderation({ user }: { user: User | null }) {
         </div>
       )}
       <h2>Reports</h2>
-      {!reports ? <p className="hint">Loading…</p> : open.length === 0 ? <p className="hint">Nothing waiting.</p> : (
+      {!reports ? <p className="hint">Loading</p> : open.length === 0 ? <p className="hint">Nothing waiting.</p> : (
         <div className="feed__list">
           {open.map((r) => (
             <article key={r.id} className="spotcard">
               <p><span className="eventbadge">{r.target_kind.replace('_', ' ')}</span> <span className="hint">reported by {r.reporter ?? 'a deleted account'} · {ago(r.created_at)}</span></p>
               <p className="feedcard__text">{r.snapshot ?? '(already removed)'}</p>
               {r.reason && <p className="hint">Reason: {r.reason}</p>}
-              {r.author && <p className="hint">By <Link to={`/u/${encodeURIComponent(r.author.username)}`}>{r.author.username}</Link> ({r.author.role}{r.author.banned ? ', suspended' : ''})</p>}
+              {r.author && <p className="hint">By {r.author.username} ({r.author.role}{r.author.banned ? ', suspended' : ''})</p>}
               {r.target_kind === 'spot' && <p><Link to={`/?spot=${encodeURIComponent(r.target_id)}`}>Open the spot</Link></p>}
               <div className="eventcard__actions">
                 <button onClick={() => void run(() => api.resolveReport(r.id, 'dismiss'))}>Dismiss</button>

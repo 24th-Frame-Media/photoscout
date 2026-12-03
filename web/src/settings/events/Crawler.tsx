@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Bug, Check, UiIcon } from '../../components/UiIcon.js';
 import { api, CrawlerFind, CrawlerHistoryRow, CrawlerPageRow, CrawlerStatus, CrawlPageReport, IcalPreview, Settings, Unauthorized } from './api.js';
 import { isNotSetUp, SetUpNotice } from './shared.js';
 import { safeHref } from './text.js';
@@ -280,7 +281,7 @@ function FeedPreview({ state, added, onAdd }: { state: PreviewState; added: bool
         {NUMBER.format(state.upcoming ?? 0)} from now to six months out
         {(state.upcoming ?? 0) > events.length ? `, the first ${events.length} shown` : ''}.{' '}
         {added ? (
-          <span className="crawlfeeds__added">✓ In Calendar feeds</span>
+          <span className="crawlfeeds__added"><UiIcon icon={Check} size={14} /> In Calendar feeds</span>
         ) : (
           <button onClick={onAdd}>+ Add to Calendar feeds</button>
         )}
@@ -441,7 +442,7 @@ function FeedRow({
         <td><a href={safeHref(feed.url)} target="_blank" rel="noreferrer">{feed.url}</a></td>
         <td className="crawlfeeds__actions">
           <button onClick={onPreview}>{isOpen ? 'Hide' : 'Preview'}</button>
-          {added ? <span className="crawlfeeds__added"> ✓ added</span> : <button onClick={onAdd}>Add</button>}
+          {added ? <span className="crawlfeeds__added"><UiIcon icon={Check} size={14} /> added</span> : <button onClick={onAdd}>Add</button>}
         </td>
       </tr>
       {isOpen && state && (
@@ -561,7 +562,7 @@ function FindsSection({
       </p>
       <div className="formrow" style={{ marginBottom: '0.5rem' }}>
         <button onClick={onRefresh} disabled={loading}>
-          {loading ? 'Loading…' : 'Refresh'}
+          {loading ? 'Loading' : 'Refresh'}
         </button>
         {finds.length > 0 && (
           <span className="hint" style={{ marginLeft: '0.5rem' }}>
@@ -572,7 +573,7 @@ function FindsSection({
       {problem ? (
         <p className="hint hint--error">{problem}</p>
       ) : loading && finds.length === 0 ? (
-        <p className="hint">Loading…</p>
+        <p className="hint">Loading</p>
       ) : finds.length === 0 ? (
         <p className="hint">Nothing held yet — the crawler has not found any events, or has not run.</p>
       ) : (
@@ -694,7 +695,7 @@ export default function CrawlerPanel() {
     return (
       <>
         <section>
-          <h2>🕷 Crawler</h2>
+          <h2><UiIcon icon={Bug} size={18} /> Crawler</h2>
           <p className="hint hint--error">
             {status.problem ?? 'Cannot reach the crawler.'}
           </p>
@@ -719,7 +720,7 @@ export default function CrawlerPanel() {
     <>
       <section>
         <h2>
-          🕷 Crawler
+          <UiIcon icon={Bug} size={18} /> Crawler
           <span style={{ marginLeft: 'auto', fontWeight: 400, fontSize: '0.85em', opacity: 0.75 }}>
             {status.running ? 'crawling now' : `last run ${ago(status.last?.finishedAt)}`}
           </span>

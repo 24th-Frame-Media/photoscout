@@ -35,6 +35,33 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
+-- Personal API keys for first-class API access (CLI, scripts, native apps).
+-- Only the SHA-256 hash is stored; plaintext is returned once on creation.
+CREATE TABLE IF NOT EXISTS api_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  key_hash TEXT NOT NULL UNIQUE,
+  prefix TEXT NOT NULL,
+  scopes TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  expires_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);
+
+-- Single-use passwordless email sign-in tokens (both 6-digit OTP code and magic link token are SHA-256 hashed).
+CREATE TABLE IF NOT EXISTS email_auth_tokens (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_auth_email ON email_auth_tokens(email);
+
 -- What one person has starred or hidden among the events event-scout lists,
 -- by the group key it gives them. No foreign key to the events: they live in
 -- another service, and a key that has gone from its list is harmless here.
@@ -46,56 +73,6 @@ CREATE TABLE IF NOT EXISTS user_event_state (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, event_group)
 );
-
--- The Kit: what a person drives and what they shoot with. Each row is its
--- owner's; deleting the account takes them all (authStore.deleteUser also
--- removes the photo files, which a foreign key cannot).
-CREATE TABLE IF NOT EXISTS rides (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  make TEXT NOT NULL,
-  model TEXT NOT NULL,
-  year INTEGER,
-  nickname TEXT NOT NULL DEFAULT '',
-  notes TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_rides_owner ON rides(owner_id);
-
-CREATE TABLE IF NOT EXISTS ride_photos (
-  id TEXT PRIMARY KEY,
-  ride_id TEXT NOT NULL REFERENCES rides(id) ON DELETE CASCADE,
-  owner_id TEXT NOT NULL,
-  file TEXT NOT NULL,
-  thumb TEXT NOT NULL,
-  w INTEGER NOT NULL DEFAULT 0,
-  h INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_ride_photos_ride ON ride_photos(ride_id);
-CREATE INDEX IF NOT EXISTS idx_ride_photos_owner ON ride_photos(owner_id, created_at);
-
-CREATE TABLE IF NOT EXISTS gear (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,
-  brand TEXT NOT NULL,
-  name TEXT NOT NULL,
-  notes TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_gear_owner ON gear(owner_id);
-
-CREATE TABLE IF NOT EXISTS follows (
-  follower_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  followee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (follower_id, followee_id)
-);
-CREATE INDEX IF NOT EXISTS idx_follows_followee ON follows(followee_id);
 
 -- Events people make themselves, kept apart from the scraped feed that
 -- events.ts serves: different owner, different rules, never mixed in storage.
@@ -136,66 +113,6 @@ CREATE TABLE IF NOT EXISTS event_rsvps (
   PRIMARY KEY (event_group, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_event_rsvps_user ON event_rsvps(user_id);
-
--- One person asking another to an event, crawled or community. The event is
--- named by kind and key, with no foreign key, so an invite can outlive it.
-CREATE TABLE IF NOT EXISTS event_invites (
-  id TEXT PRIMARY KEY,
-  event_kind TEXT NOT NULL CHECK(event_kind IN ('event','community')),
-  event_ref TEXT NOT NULL,
-  from_user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  to_user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','dismissed')),
-  UNIQUE(event_kind, event_ref, from_user, to_user)
-);
-CREATE INDEX IF NOT EXISTS idx_event_invites_to ON event_invites(to_user, status);
-CREATE INDEX IF NOT EXISTS idx_event_invites_from ON event_invites(from_user, created_at);
-
--- The feed, chat and reports. No foreign keys: authStore.deleteUser and the
--- routes that delete a ride, gear or event clear their rows by hand, so a
--- post can outlive nothing it should not.
-CREATE TABLE IF NOT EXISTS posts (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL,
-  kind TEXT NOT NULL, -- checkin | ride | gear | rsvp | event
-  ref_id TEXT NOT NULL DEFAULT '',
-  lat REAL,
-  lng REAL,
-  place_name TEXT NOT NULL DEFAULT '',
-  body TEXT NOT NULL DEFAULT '',
-  hidden INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at);
-CREATE INDEX IF NOT EXISTS idx_posts_owner ON posts(owner_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_posts_ref ON posts(kind, ref_id);
-
-CREATE TABLE IF NOT EXISTS post_votes (
-  post_id TEXT NOT NULL,
-  user_id TEXT NOT NULL,
-  PRIMARY KEY (post_id, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS post_comments (
-  id TEXT PRIMARY KEY,
-  post_id TEXT NOT NULL,
-  owner_id TEXT NOT NULL,
-  body TEXT NOT NULL,
-  hidden INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_post_comments_post ON post_comments(post_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_post_comments_owner ON post_comments(owner_id, created_at);
-
--- One public room whose messages live thirty minutes (see the housekeeping task).
-CREATE TABLE IF NOT EXISTS chat_messages (
-  id TEXT PRIMARY KEY,
-  owner_id TEXT NOT NULL,
-  body TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_chat_created ON chat_messages(created_at);
 
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
@@ -478,9 +395,15 @@ export function createDb(filePath: string = path.join(dataDir, 'photoscout.db'))
   handle.exec(SCHEMA);
   addColumnIfMissing(handle, 'users', 'bio', "bio TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(handle, 'users', 'instagram', "instagram TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(handle, 'users', 'email', 'email TEXT');
+  addColumnIfMissing(handle, 'users', 'password_hash', 'password_hash TEXT');
+  addColumnIfMissing(handle, 'users', 'email_verified', 'email_verified INTEGER NOT NULL DEFAULT 0');
+  handle.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL AND email <> ''");
   addColumnIfMissing(handle, 'community_events', 'hidden', 'hidden INTEGER NOT NULL DEFAULT 0');
   // A cruise: the route, meeting point and roll-out time of an event, as one JSON document (see cruise.ts).
   addColumnIfMissing(handle, 'community_events', 'cruise', 'cruise TEXT');
+  addColumnIfMissing(handle, 'candidates', 'ai_enrichment', 'ai_enrichment TEXT');
+  addColumnIfMissing(handle, 'spots', 'ai_enrichment', 'ai_enrichment TEXT');
   addColumnIfMissing(handle, 'sightings', 'loaded', 'loaded INTEGER');
   addColumnIfMissing(handle, 'photos', 'focal_length', 'focal_length REAL');
   addColumnIfMissing(handle, 'photos', 'date_time_original', 'date_time_original TEXT');

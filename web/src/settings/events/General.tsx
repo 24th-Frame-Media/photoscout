@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MapPin, UiIcon, X } from '../../components/UiIcon.js';
 import { api, EventTopic } from './api.js';
 import { api as appApi, Area, Settings as AppSettings } from '../../api.js';
 import { ListArea, LINE_BREAK, SaveBar, SetUpNotice, useEventSettings } from './shared.js';
@@ -20,7 +21,7 @@ export default function General() {
   useEffect(() => { appApi.settings().then((a) => setApp({ home: a.home, areas: a.areas })).catch(() => undefined); }, []);
 
   if (s.notSetUp) return <SetUpNotice />;
-  if (!draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading…</p>;
+  if (!draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading</p>;
 
   // Areas with events on, in the app's order: home first.
   const here = app ? [app.home, ...app.areas].filter((a) => a.events) : [];
@@ -48,7 +49,7 @@ export default function General() {
   return (
     <>
       <section>
-        <h2>📍 Where</h2>
+        <h2><UiIcon icon={MapPin} size={18} /> Where</h2>
         <p className="hint">
           Events are searched in every area with Events switched on. Areas are set once, for the whole
           app, under <a href="#areas">Settings → Areas</a>.
@@ -120,7 +121,7 @@ export default function General() {
                   <button key={c} className={`chip ${off ? 'evs-chip-off' : ''}`} disabled={everywhere}
                     title={everywhere ? `${c} is hidden everywhere` : off ? `Hidden. Click to show ${c} again.` : `Click to hide ${c}`}
                     onClick={() => setHidden(toggle(hidden, c))}>
-                    {off ? '⊘ ' : ''}{c}
+                    {off && <><UiIcon icon={X} size={14} />{' '}</>}{c}
                   </button>
                 );
               })}

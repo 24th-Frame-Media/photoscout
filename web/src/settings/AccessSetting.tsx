@@ -28,7 +28,7 @@ export default function AccessSetting() {
         <h3>Who can view</h3>
         {loadError
           ? <><p className="status-line error">{loadError}</p><button type="button" className="sm" onClick={load}>Try again</button></>
-          : <p className="hint">Loading…</p>}
+          : <p className="hint">Loading</p>}
       </div>
     );
   }

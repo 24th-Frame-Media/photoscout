@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CheckCircle2, Key, UiIcon, XCircle } from '../components/UiIcon.js';
 import { api, AuthConfig, Provider } from '../api.js';
 
 const LABEL: Record<Provider, string> = { discord: 'Discord', google: 'Google' };
@@ -16,10 +17,10 @@ export default function SignInSetup() {
   const [error, setError] = useState('');
   useEffect(() => { api.authConfig().then(setConfig).catch((err) => setError((err as Error).message)); }, []);
 
-  if (!config) return <section><h2>🔑 Sign-in</h2>{error ? <p className="status-line error">{error}</p> : <p className="hint">Loading…</p>}</section>;
+  if (!config) return <section><h2><UiIcon icon={Key} size={18} /> Sign-in</h2>{error ? <p className="status-line error">{error}</p> : <p className="hint">Loading</p>}</section>;
   return (
     <section>
-      <h2>🔑 Sign-in</h2>
+      <h2><UiIcon icon={Key} size={18} /> Sign-in</h2>
       <p className="hint">
         People sign in with any provider set up here. Providers send them back to{' '}
         <code>{config.publicUrl}</code>{config.publicUrlFromEnv ? ' (PUBLIC_URL)' : ' — set PUBLIC_URL in the environment to this site\'s real address'}.
@@ -58,7 +59,9 @@ function ProviderRow({ p, onSaved }: { p: AuthConfig['providers'][number]; onSav
     <div className="signinsetup">
       <h3>
         {LABEL[p.name]}{' '}
-        <span className={`status-line ${p.ready ? 'ok' : ''}`}>{p.ready ? '● on' : '○ off'}</span>
+        <span className={`status-line ${p.ready ? 'ok' : ''}`}>
+          <UiIcon icon={p.ready ? CheckCircle2 : XCircle} size={14} /> {p.ready ? 'on' : 'off'}
+        </span>
       </h3>
       <div className="formrow"><label>Redirect</label>
         <input readOnly value={p.redirectUrl} onFocus={(e) => e.target.select()} aria-label={`${LABEL[p.name]} redirect URL`} />

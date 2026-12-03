@@ -4,6 +4,7 @@ import type { EventItem, User } from '../api.js';
 import { categoriesOf, categoryColour, dayKey, decodeEntities, groupByDay, isOver } from '../events.js';
 import { useEvents } from '../useEvents.js';
 import EventDetail from '../components/EventDetail.js';
+import { LayoutGrid, List, MapPin, Star, UiIcon, Users } from '../components/UiIcon.js';
 
 /**
  * The diary view: an agenda of what is coming up, and a month grid for "is this weekend busy".
@@ -11,7 +12,7 @@ import EventDetail from '../components/EventDetail.js';
  */
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const VIEWS = [{ key: 'agenda', label: '☰ Agenda' }, { key: 'month', label: '▦ Month' }] as const;
+const VIEWS = [{ key: 'agenda', label: 'Agenda', icon: List }, { key: 'month', label: 'Month', icon: LayoutGrid }] as const;
 type View = (typeof VIEWS)[number]['key'];
 
 const addDays = (d: Date, n: number): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
@@ -56,8 +57,8 @@ export default function Calendar({ user }: { user: User | null }) {
       <span className="calrow__time">{timeOf(ev)}</span>
       <span className="calrow__bar" style={{ background: categoryColour(ev.category || 'Event') }} />
       <span className="calrow__body">
-        <span className="calrow__title">{ev.starred && '★ '}{decodeEntities(ev.title)}{ev.community && <span className="eventbadge eventbadge--community">Community</span>}</span>
-        <span className="hint">📍 {decodeEntities(ev.venueName || ev.address) || 'Location unknown'}</span>
+        <span className="calrow__title">{ev.starred && <><UiIcon icon={Star} size={14} /> </>}{decodeEntities(ev.title)}{ev.community && <span className="eventbadge eventbadge--community">Community</span>}</span>
+        <span className="hint"><UiIcon icon={MapPin} size={14} /> {decodeEntities(ev.venueName || ev.address) || 'Location unknown'}</span>
       </span>
     </button>
   );
@@ -74,7 +75,7 @@ export default function Calendar({ user }: { user: User | null }) {
         </div>
         <div className="chiprow">
           {VIEWS.map((v) => (
-            <button key={v.key} className={`chip ${view === v.key ? 'active' : ''}`} onClick={() => setView(v.key)}>{v.label}</button>
+            <button key={v.key} className={`chip ${view === v.key ? 'active' : ''}`} onClick={() => setView(v.key)}><UiIcon icon={v.icon} size={14} /> {v.label}</button>
           ))}
         </div>
         {view === 'month' && (
@@ -92,13 +93,13 @@ export default function Calendar({ user }: { user: User | null }) {
         {user && (
           <label className="toggle">
             <input type="checkbox" checked={starredOnly} onChange={(e) => setStarredOnly(e.target.checked)} />
-            ★ Shortlist only
+            <UiIcon icon={Star} size={14} /> Shortlist only
           </label>
         )}
       </div>
 
       {error && <p className="status-line error">{error}</p>}
-      {!events && !error && <p className="hint">Loading…</p>}
+      {!events && !error && <p className="hint">Loading</p>}
 
       {events && view === 'agenda' && (
         <div className="agenda">
@@ -134,7 +135,7 @@ export default function Calendar({ user }: { user: User | null }) {
                     <button key={ev.group} type="button" className="calcell__ev" title={`${ev.community ? 'Community · ' : ''}${timeOf(ev)} · ${decodeEntities(ev.title)}`}
                       onClick={(e) => { e.stopPropagation(); setOpen(ev.group); }}>
                       <span className="calcell__dot" style={{ background: categoryColour(ev.category || 'Event') }} />
-                      {ev.community && '👥 '}{decodeEntities(ev.title)}
+                      {ev.community && <><UiIcon icon={Users} size={14} /> </>}{decodeEntities(ev.title)}
                     </button>
                   ))}
                   {dayEvents.length > 3 && <div className="hint">+{dayEvents.length - 3} more</div>}

@@ -104,38 +104,10 @@ export function parseProfile(body: unknown): Parsed<ProfileInput> {
   });
 }
 
-// --- the feed, chat and reports ---------------------------------------------
+// --- reports and suggestions ------------------------------------------------
 
-export const MAX_POST_BODY = 500;
-export const MAX_CHAT_BODY = 300;
-/** How long a chat message lives, and so how far back a read can reach. */
-export const CHAT_MINUTES = 30;
 export const MAX_REPORT_REASON = 300;
-export const REPORT_KINDS = ['post', 'comment', 'chat', 'community_event', 'profile', 'ride', 'spot'] as const;
-
-/** A comment or a chat message: required text, trimmed, of at most `max` characters. */
-export function parseMessage(body: unknown, max: number): Parsed<string> {
-  return parsed(body, (b) => text(b, 'body', max, undefined, true));
-}
-
-export interface CheckinInput { spotId: string; eventId: string; lat: number; lng: number; placeName: string; body: string }
-
-/** A check-in at a public spot, at a community event, or at free coordinates with a place name. */
-export function parseCheckin(body: unknown): Parsed<CheckinInput> {
-  return parsed(body, (b) => {
-    const id = (field: string) => (b[field] === undefined || b[field] === null ? '' : typeof b[field] === 'string' && (b[field] as string).length <= 64 ? (b[field] as string) : bad(`${field} must be an id`));
-    const spotId = id('spotId'), eventId = id('eventId');
-    const note = text(b, 'body', MAX_POST_BODY, '');
-    if (spotId && eventId) return bad('Check in at a spot or an event, not both');
-    if (spotId || eventId) return { spotId, eventId, lat: 0, lng: 0, placeName: '', body: note };
-    return {
-      spotId, eventId, body: note,
-      placeName: text(b, 'placeName', 120, undefined, true),
-      lat: number(b, 'lat', -90, 90, undefined),
-      lng: number(b, 'lng', -180, 180, undefined),
-    };
-  });
-}
+export const REPORT_KINDS = ['community_event', 'spot'] as const;
 
 export interface ReportInput { targetKind: typeof REPORT_KINDS[number]; targetId: string; reason: string }
 
@@ -159,38 +131,7 @@ export function parseSuggestion(body: unknown): Parsed<SuggestionInput> {
   }));
 }
 
-export const RIDE_KINDS =['car', 'motorbike'] as const;
-export const GEAR_KINDS = ['camera', 'lens', 'other'] as const;
 export const EVENT_VISIBILITIES = ['public', 'unlisted'] as const;
-
-export interface RideInput { kind: typeof RIDE_KINDS[number]; make: string; model: string; year: number | null; nickname: string; notes: string }
-
-export function parseRide(body: unknown, current?: RideInput, now = new Date()): Parsed<RideInput> {
-  return parsed(body, (b) => {
-    let year = current?.year ?? null;
-    if (b.year !== undefined) year = b.year === null ? null : number(b, 'year', 1886, now.getFullYear() + 1, undefined);
-    if (year !== null && !Number.isInteger(year)) bad('year must be a whole number');
-    return {
-      kind: oneOf(b, 'kind', RIDE_KINDS, current?.kind),
-      make: text(b, 'make', 60, current?.make, true),
-      model: text(b, 'model', 60, current?.model, true),
-      year,
-      nickname: text(b, 'nickname', 60, current?.nickname ?? ''),
-      notes: text(b, 'notes', 2000, current?.notes ?? ''),
-    };
-  });
-}
-
-export interface GearInput { kind: typeof GEAR_KINDS[number]; brand: string; name: string; notes: string }
-
-export function parseGear(body: unknown, current?: GearInput): Parsed<GearInput> {
-  return parsed(body, (b) => ({
-    kind: oneOf(b, 'kind', GEAR_KINDS, current?.kind),
-    brand: text(b, 'brand', 60, current?.brand, true),
-    name: text(b, 'name', 100, current?.name, true),
-    notes: text(b, 'notes', 500, current?.notes ?? ''),
-  }));
-}
 
 export interface CommunityEventInput {
   title: string; description: string; startTime: string; endTime: string | null; venueName: string; address: string;

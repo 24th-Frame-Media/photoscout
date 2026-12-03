@@ -3,7 +3,8 @@
  *
  * Reasoning models reject `temperature` and `max_tokens`, so neither is sent.
  */
-import { LlmError, type JsonRequest, type LlmService, type Provider, type TextRequest } from '../types.js';
+import { LlmError, type DecisionRequest, type JsonRequest, type LlmService, type Provider, type TextRequest } from '../types.js';
+import { resolveSystemOneUrl, sendSystemOne } from '../systemone.js';
 import {
   getOnce,
   httpError,
@@ -192,5 +193,15 @@ export const openaiProvider: Provider = {
     const text = stripThink(firstMessage(reply.text).content ?? '').trim();
     if (!text) throw new LlmError('answered nothing');
     return text;
+  },
+
+  decide(s, r: DecisionRequest) {
+    return sendSystemOne({
+      url: resolveSystemOneUrl(s.baseUrl, DEFAULT_BASE),
+      headers: headersOf(s),
+      model: s.model,
+      request: r,
+      what: baseOf(s),
+    });
   },
 };

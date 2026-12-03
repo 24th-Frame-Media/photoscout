@@ -1,3 +1,4 @@
+import { Armchair, Bug, Calendar, Car, Globe, Link2, Search, Ticket, UiIcon, X } from '../../components/UiIcon.js';
 import { SaveBar, SecretField, SetUpNotice, StatusLine, useEventSettings } from './shared.js';
 
 /** The states the car-meet feed covers, in the order its own sitemap lists them. */
@@ -8,14 +9,14 @@ export default function Sources() {
   const s = useEventSettings();
   const { draft, set, statusFor } = s;
   if (s.notSetUp) return <SetUpNotice />;
-  if (!draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading…</p>;
+  if (!draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading</p>;
 
   const listEditor = (label: string, values: string[], onChange: (next: string[]) => void, placeholder: string) => (
     <>
       {values.map((v, i) => (
         <div className="feedrow" key={i}>
           <input value={v} placeholder={placeholder} onChange={(e) => onChange(values.map((x, j) => (j === i ? e.target.value : x)))} />
-          <button onClick={() => onChange(values.filter((_, j) => j !== i))}>✕</button>
+          <button type="button" aria-label="Remove" onClick={() => onChange(values.filter((_, j) => j !== i))}><UiIcon icon={X} size={16} /></button>
         </div>
       ))}
       <button onClick={() => onChange([...values, ''])}>+ Add {label}</button>
@@ -26,7 +27,7 @@ export default function Sources() {
     <>
       <section>
         <h2>
-          🎫 Ticketmaster
+          <UiIcon icon={Ticket} size={18} /> Ticketmaster
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -54,7 +55,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          🪑 SeatGeek
+          <UiIcon icon={Armchair} size={18} /> SeatGeek
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -82,7 +83,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          🎟 Eventbrite
+          <UiIcon icon={Ticket} size={18} /> Eventbrite
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -112,7 +113,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          📘 Facebook <span className="badge unofficial">unofficial</span>
+          <UiIcon icon={Globe} size={18} /> Facebook <span className="badge unofficial">unofficial</span>
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -123,9 +124,10 @@ export default function Sources() {
           </label>
         </h2>
         <p className="hint">
-          Scrapes public Facebook event pages — this violates Meta's terms of service and can break at any time. Works
-          far better with a logged-in cookie: open facebook.com → DevTools (F12) → Application → Cookies → copy the{' '}
-          <code>c_user</code> and <code>xs</code> values as <code>c_user=…; xs=…</code>. Consider a throwaway account.
+          Reads Facebook through a real signed-in Chromium, because the feed renders client-side and a plain request
+          is answered with a login wall. This violates Meta's terms of service and can break at any time. Open
+          facebook.com → DevTools (F12) → Application → Cookies and copy <code>c_user</code> and{' '}
+          <code>xs</code> as <code>c_user=…; xs=…</code>. Consider a throwaway account.
         </p>
         <SecretField
           label="Cookie"
@@ -134,10 +136,52 @@ export default function Sources() {
           placeholder="c_user=100000000000000; xs=abc123…"
           onChange={(v) => set({ fbCookie: v })}
         />
-        <label className="hint">Search terms (defaults to your city if empty)</label>
+        <label className="toggle" style={{ marginTop: 6 }}>
+          <input
+            type="checkbox"
+            checked={draft.fbUseStealth !== false}
+            onChange={(e) => set({ fbUseStealth: e.target.checked })}
+          />
+          Read through the stealth Chromium browser
+        </label>
+        <p className="hint">
+          The browser does the reading now: Facebook renders its feed client-side, and a plain request is answered
+          with a login wall. Turn this off only to fall back to the old HTML reader.
+        </p>
+        <label className="hint" style={{ display: 'block', marginTop: 10 }}>Chromium DevTools endpoint</label>
+        <input
+          value={draft.fbBrowserUrl}
+          placeholder="http://127.0.0.1:9222"
+          onChange={(e) => set({ fbBrowserUrl: e.target.value })}
+        />
+        <div className="feedrow" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            Feed
+            <select
+              value={draft.fbSection}
+              onChange={(e) => set({ fbSection: e.target.value as 'events' | 'explore' | 'search' })}
+            >
+              <option value="events">/events</option>
+              <option value="explore">/events/explore</option>
+              <option value="search">Area search</option>
+            </select>
+          </label>
+          <label className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            Scroll depth
+            <input
+              type="number"
+              min={1}
+              max={20}
+              value={draft.fbScrollSteps}
+              onChange={(e) => set({ fbScrollSteps: Number(e.target.value) })}
+              style={{ width: 80 }}
+            />
+          </label>
+        </div>
+        <label className="hint">Search terms (used by Area search; defaults to your city if empty)</label>
         {listEditor('search term', draft.fbSearchTerms, (v) => set({ fbSearchTerms: v }), 'e.g. Portland events')}
         <label className="hint" style={{ display: 'block', marginTop: 10 }}>
-          Pages / venues to follow (name or URL)
+          Pages / venues to follow (fallback HTML reader only; the stealth feed follows the section above)
         </label>
         {listEditor('page', draft.fbPages, (v) => set({ fbPages: v }), 'e.g. crystalballroompdx')}
         <StatusLine status={statusFor('facebook')} />
@@ -145,7 +189,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          🔎 Web search <span className="badge unofficial">unofficial</span>
+          <UiIcon icon={Search} size={18} /> Web search <span className="badge unofficial">unofficial</span>
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -201,7 +245,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          📅 Calendar feeds (iCal)
+          <UiIcon icon={Calendar} size={18} /> Calendar feeds (iCal)
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -232,7 +276,7 @@ export default function Sources() {
                 set({ icalFeeds: draft.icalFeeds.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })
               }
             />
-            <button onClick={() => set({ icalFeeds: draft.icalFeeds.filter((_, j) => j !== i) })}>✕</button>
+            <button type="button" aria-label="Remove" onClick={() => set({ icalFeeds: draft.icalFeeds.filter((_, j) => j !== i) })}><UiIcon icon={X} size={16} /></button>
           </div>
         ))}
         <button onClick={() => set({ icalFeeds: [...draft.icalFeeds, { name: '', url: '' }] })}>+ Add feed</button>
@@ -241,7 +285,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          🕷 Web crawler
+          <UiIcon icon={Bug} size={18} /> Web crawler
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -286,7 +330,7 @@ export default function Sources() {
 
       <section>
         <h2>
-          🏁 MIDNIGHT_SPEC car meets
+          <UiIcon icon={Car} size={18} /> MIDNIGHT_SPEC car meets
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -341,7 +385,7 @@ export default function Sources() {
         .map((src) => (
           <section key={src.name}>
             <h2>
-              🔌 {src.label}{' '}
+              <UiIcon icon={Link2} size={18} /> {src.label}{' '}
               {src.unofficial && <span className="badge unofficial">unofficial</span>}{' '}
               <span className="badge" title={`Plugin: ${src.pluginId}`}>
                 plugin: {src.pluginName ?? src.pluginId}

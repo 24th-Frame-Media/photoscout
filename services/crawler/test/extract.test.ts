@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 
 import { isWorthKeeping, parseWhen } from '../src/shared/when.js';
 import { isEventType } from '../src/shared/eventTypes.js';
-import { eventsFromHtml, jsonLdBlocks } from '../src/extract/jsonld.js';
-import { crawlableLinks, feedsFrom, linksFrom } from '../src/extract/links.js';
-import { eventLikeness, isSkippedHost, normalizeUrl, sameSite, siteOf } from '../src/urls.js';
+import { eventsFromHtml, hasDatedEvent, jsonLdBlocks } from '../src/extract/jsonld.js';
+import { pageDefaults, priceFromText } from '../src/extract/language.js';
+import { crawlableLinks, feedsFrom, linksFrom, looksLikeEventHub, nextPageLinks, relatedSiteLinks } from '../src/extract/links.js';
+import { eventLikeness, hasNonEnglishHtmlLang, isNonEnglishLocaleUrl, isSkippedHost, normalizeUrl, sameSite, siteOf } from '../src/urls.js';
 
 /**
  * The bug this crawler exists not to repeat. In event-scout's live data 135 of
@@ -421,4 +422,145 @@ test('a startDate that is just today is re-read from the title, or dropped', () 
     foundAt
   );
   assert.equal(timed.startTime, new Date('2026-09-29T08:00:00+10:00').toISOString());
+});
+
+test('isNonEnglishLocaleUrl blocks non-English mirrors while allowing English and normal paths', () => {
+  for (const url of [
+    'https://www.visitnsw.com/de/destinations/blue-mountains/events',
+    'https://www.visitnsw.com/ja/events/vivid',
+    'https://www.visitnsw.com/ko/events/vivid',
+    'https://www.visitnsw.com/zh-hans/events/vivid',
+    'https://www.visitnsw.com/ZH-HANT/events/vivid',
+    'https://www.visitnsw.com/cn/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/tw/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/hk/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/my/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/sg/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/us/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/nz/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/in/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/fr',
+    'https://www.visitnsw.com/events?lang=de',
+    'https://www.visitnsw.com/events?locale=ja_JP',
+  ]) {
+    assert.equal(isNonEnglishLocaleUrl(url), true, `should block: ${url}`);
+  }
+
+  for (const url of [
+    'https://www.visitnsw.com/destinations/blue-mountains/events',
+    'https://www.visitnsw.com/en/events/vivid',
+    'https://www.visitnsw.com/en-au/destinations/sydney',
+    'https://www.visitnsw.com/events/spring-fair',
+    'https://www.visitnsw.com/events?lang=en',
+    'https://www.visitnsw.com/events?locale=en_AU',
+    'https://www.visitnsw.com/cn-tower/events',
+    'https://www.visitnsw.com/deutschland-club/events',
+  ]) {
+    assert.equal(isNonEnglishLocaleUrl(url), false, `should allow: ${url}`);
+  }
+});
+
+test('crawlableLinks drops non-English mirror links and hasNonEnglishHtmlLang checks root html lang', () => {
+  const html = `<!doctype html><html lang="en"><body>
+    <a href="/de/events/spring-fair">Spring Fair DE</a>
+    <a href="/ja/events/spring-fair">Spring Fair JA</a>
+    <a href="/events/spring-fair?lang=ko">Spring Fair KO</a>
+    <a href="/en/events/spring-fair">Spring Fair EN</a>
+    <a href="/events/spring-fair">Spring Fair</a>
+  </body></html>`;
+  const urls = crawlableLinks(html, 'https://www.visitnsw.com/').map((l) => l.url);
+  assert.deepEqual(urls.sort(), [
+    'https://www.visitnsw.com/en/events/spring-fair',
+    'https://www.visitnsw.com/events/spring-fair',
+  ]);
+
+  assert.equal(hasNonEnglishHtmlLang('<html lang="ja">'), true);
+  assert.equal(hasNonEnglishHtmlLang('<html class="no-js" lang="zh-hans">'), true);
+  assert.equal(hasNonEnglishHtmlLang('<html lang="de">'), true);
+  assert.equal(hasNonEnglishHtmlLang('<html lang="en">'), false);
+  assert.equal(hasNonEnglishHtmlLang('<html lang="en-AU">'), false);
+  assert.equal(hasNonEnglishHtmlLang('<html data-lang="de">'), false);
+  assert.equal(hasNonEnglishHtmlLang('<html>'), false);
+});
+
+test('looksLikeEventHub follows a calendar whose listings carry no parseable dates', () => {
+  const hub = `<!doctype html><html><head><title>What's On | Bathurst</title></head><body>
+    <a href="/events/spring-fair">Spring Fair</a>
+    <a href="/events/winter-magic">Winter Magic</a>
+    <a href="/events/car-show">Car Show</a>
+    <a href="/events/markets">Markets</a>
+    <a href="/contact">Contact</a>
+  </body></html>`;
+  assert.equal(looksLikeEventHub(hub, 'https://example.com/whats-on'), true);
+
+  const quiet = `<!doctype html><html><head><title>About us</title></head><body>
+    <a href="/about">About</a><a href="/contact">Contact</a><a href="/privacy">Privacy</a>
+  </body></html>`;
+  assert.equal(looksLikeEventHub(quiet, 'https://example.com/about'), false);
+});
+
+test('nextPageLinks queues rel=next, Next and ?page=N without leaving the site', () => {
+  const html = `<!doctype html><html><body>
+    <a href="/events?page=2">Next</a>
+    <a href="/events?paged=3">Older posts</a>
+    <a href="https://elsewhere.com/events?page=2">Next site</a>
+    <a href="/events">Events</a>
+  </body></html>`;
+  assert.deepEqual(nextPageLinks(html, 'https://example.com/events'), [
+    'https://example.com/events?page=2',
+    'https://example.com/events?paged=3',
+  ]);
+});
+
+test('relatedSiteLinks takes a couple of official or council links but not social', () => {
+  const html = `<!doctype html><html><body>
+    <a href="https://bathurst.nsw.gov.au/events">Official council events</a>
+    <a href="https://bathurstcarclub.com.au/events">Club website</a>
+    <a href="https://www.facebook.com/events/123">Facebook event</a>
+    <a href="https://example.com/events/more">More events here</a>
+  </body></html>`;
+  assert.deepEqual(relatedSiteLinks(html, 'https://example.com/events'), [
+    'https://bathurst.nsw.gov.au/events',
+    'https://bathurstcarclub.com.au/events',
+  ]);
+});
+
+test('pageDefaults fills the flyer and price that structured data leaves out', () => {
+  const html = `<!doctype html><html><head>
+    <meta property="og:image" content="/uploads/hill-end.png">
+    <meta property="og:description" content="An exhibition of Hill End artists.">
+  </head><body>
+    <p>Entry: adults $15, children free. Tickets at the door.</p>
+  </body></html>`;
+  const page = pageDefaults(html, 'https://example.com/event/hill-end');
+  assert.equal(page.imageUrl, 'https://example.com/uploads/hill-end.png');
+  assert.equal(page.description, 'An exhibition of Hill End artists.');
+  assert.equal(page.priceText, '$15');
+  assert.equal(priceFromText('Free entry, no tickets needed'), 'Free');
+  assert.equal(priceFromText('The raffle prize is $500 and the sponsor gave $20,000'), undefined);
+  assert.equal(pageDefaults('<meta property="og:image" content="/logo.png">', 'https://example.com/event/x').imageUrl, undefined);
+});
+
+test('a calendar without event urls uses the page link for each title', () => {
+  const html = `<!doctype html><html><head>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"Event","name":"Spring Fair","startDate":"2026-10-08T10:00:00+11:00"}</script>
+  </head><body><a href="/events/spring-fair">Spring Fair</a></body></html>`;
+  const [ev] = eventsFromHtml(html, 'https://example.com/events', new Date('2026-09-11T00:00:00Z'));
+  assert.equal(ev?.url, 'https://example.com/events/spring-fair');
+});
+
+test('a past structured event still stops the crawler reading the sidebar', () => {
+  // The page says its event was 15 November. The body also carries a "Related
+  // Events" block for 5 December, and that used to be read as this event's date
+  // while keeping this page's title. hasDatedEvent is the gate that stops it.
+  const html = `<!doctype html><html><head>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"Event","name":"Swap Meet","startDate":"2026-11-15T08:00:00+11:00","endDate":"2026-11-15T15:00:00+11:00"}</script>
+  </head><body>
+    <h1>Swap Meet</h1>
+    <div class="related"><h3>Related Events</h3><p>December 5 @ 7:00 pm – 10:00 pm</p></div>
+  </body></html>`;
+  const now = new Date('2026-12-03T00:00:00Z');
+  assert.deepEqual(eventsFromHtml(html, 'https://example.com/event/swap-meet', now), []);
+  assert.equal(hasDatedEvent(html), true, 'the page did say when its event was');
+  assert.equal(hasDatedEvent('<html><body><h1>About us</h1></body></html>'), false);
 });

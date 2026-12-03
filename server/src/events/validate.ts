@@ -1,9 +1,9 @@
 import { localDay } from './day.js';
 import { haversineKm, inArea } from './shared/geo.js';
 import { FUTURE_HORIZON_MS, MAX_DURATION_MS, PAST_GRACE_MS } from './shared/when.js';
-import { cleanDescription, NOT_AN_ADDRESS, titleCaseShouting } from './shared/text.js';
+import { cleanDescription, cleanEventText, NOT_AN_ADDRESS, titleCaseShouting } from './shared/text.js';
 
-export { cleanDescription, titleCaseShouting };
+export { cleanDescription, cleanEventText, titleCaseShouting };
 import { Location, RawEvent } from './sources/types.js';
 import { expandRegion, isCountry, regionName, regionOf, stripRegionAndPostcode } from './regions.js';
 
@@ -194,7 +194,17 @@ export function groupStart(
     members.map((m) => m.date_only === 1)
   );
   const on = members.filter((m) => m.start_time === startTime);
-  return { startTime, dateOnly: on.length > 0 && on.every((m) => m.date_only === 1) };
+  // Midnight is the only clock time an all-day listing can carry. Keeping it
+  // as a time made every exhibition card say "12:00 am" and time out with
+  // "Started earlier today" at 12:01. The day is the fact the listing gave.
+  const midnight = (iso: string): boolean => {
+    const at = new Date(iso);
+    return !Number.isNaN(at.getTime()) && at.getHours() === 0 && at.getMinutes() === 0;
+  };
+  const dateOnly =
+    on.length > 0 &&
+    (on.every((m) => m.date_only === 1) || on.every((m) => midnight(m.start_time)));
+  return { startTime, dateOnly };
 }
 
 /**

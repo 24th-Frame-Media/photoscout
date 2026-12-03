@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Activity, BarChart3, Check, UiIcon } from '../../components/UiIcon.js';
 import { api, DensityStatus } from './api.js';
 import { ListArea, LINE_BREAK, SaveBar, SetUpNotice, useEventSettings } from './shared.js';
 
@@ -34,13 +35,13 @@ export default function Density() {
   }
 
   if (s.notSetUp) return <SetUpNotice />;
-  if (!draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading…</p>;
+  if (!draft) return s.error ? <p className="status-line error">{s.error}</p> : <p className="hint">Loading</p>;
 
   return (
     <>
       <section>
         <h2>
-          📊 Venue density
+          <UiIcon icon={BarChart3} size={18} /> Venue density
           <label className="toggle toggle--end">
             <input
               type="checkbox"
@@ -136,11 +137,16 @@ export default function Density() {
 
         {density && (
           <div className={`status-line ${density.running ? 'never_run' : 'ok'}`}>
-            {density.running
-              ? '○ Sampling now…'
-              : `● ${density.lastResult ?? 'not sampled yet'}${
-                  density.lastRun ? ` (${new Date(density.lastRun).toLocaleString()})` : ''
-                }`}
+            {density.running ? (
+              <>
+                <UiIcon icon={Activity} size={14} /> Sampling now…
+              </>
+            ) : (
+              <>
+                <UiIcon icon={Check} size={14} /> {density.lastResult ?? 'not sampled yet'}
+                {density.lastRun ? ` (${new Date(density.lastRun).toLocaleString()})` : ''}
+              </>
+            )}
           </div>
         )}
 

@@ -32,8 +32,8 @@ test('dateWindow: what each chip stands for, from a Wednesday', () => {
 
 test('applyFilters: search, date chip, category, shortlist and hidden', () => {
   const list = [
-    event('a', { title: 'Mount Panorama practice', startTime: at(10), category: 'Motorsport' }),
-    event('b', { title: 'Farmers market', venueName: 'Kings Parade', startTime: at(12), category: 'Market', starred: true }),
+    event('a', { title: 'Mount Panorama practice', startTime: at(10), category: 'Motorsport', subcategory: 'Track day' }),
+    event('b', { title: 'Farmers market', venueName: 'Kings Parade', startTime: at(12), category: 'Market', subcategory: 'Farmers market', starred: true }),
     event('c', { title: 'Choir', description: 'Songs at the PANORAMA hall', startTime: at(20), hidden: true }),
     event('d', { title: 'Next month', startTime: at(9, 10, 1), category: 'Market' }),
   ];
@@ -44,6 +44,8 @@ test('applyFilters: search, date chip, category, shortlist and hidden', () => {
   assert.deepEqual(run({ search: 'kings' }), ['b']);
   assert.deepEqual(run({ categories: ['Market'] }), ['b', 'd']);
   assert.deepEqual(run({ categories: ['Market', 'Motorsport'] }), ['a', 'b', 'd']);
+  assert.deepEqual(run({ subcategories: ['Track day'] }), ['a']);
+  assert.deepEqual(run({ categories: ['Market'], subcategories: ['Farmers market'] }), ['b']);
   assert.deepEqual(run({ starredOnly: true }), ['b']);
   assert.deepEqual(run({ dateChip: 'weekend' }), ['b']);
   assert.deepEqual(run({ dateChip: 'week' }), ['a', 'b']);
@@ -248,4 +250,13 @@ test('loadFilters: defaults on nothing or junk, keeps what is valid, migrates si
     delete (globalThis as { localStorage?: unknown }).localStorage;
   }
   assert.deepEqual(loadFilters(), DEFAULT_FILTERS, 'no storage at all: the accessor throws, the defaults come back');
+});
+
+test('sort by category groups main category, then type, then date', () => {
+  const list = [
+    event('z', { startTime: at(11), category: 'Markets', subcategory: 'Farmers market' }),
+    event('a', { startTime: at(12), category: 'Arts & culture', subcategory: 'Workshop' }),
+    event('b', { startTime: at(10), category: 'Arts & culture', subcategory: 'Exhibition' }),
+  ];
+  assert.deepEqual(groups(applyFilters(list, { ...DEFAULT_FILTERS, sort: 'category' }, NOW)), ['b', 'a', 'z']);
 });

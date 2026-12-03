@@ -5,13 +5,11 @@ on:
     branches: [master]
     tags: ['v*']
     paths:
-      - 'android/**'
-      - 'ios/**'
+      - 'mobile/**'
       - '.github/workflows/mobile.yml'
   pull_request:
     paths:
-      - 'android/**'
-      - 'ios/**'
+      - 'mobile/**'
       - '.github/workflows/mobile.yml'
   workflow_dispatch:
     inputs:
@@ -32,7 +30,27 @@ on:
         default: ''
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.x'
+          channel: 'stable'
+          cache: true
+
+      - name: Install packages & run Flutter analyze + tests
+        working-directory: mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
   android:
+    needs: [test]
     if: github.event_name != 'workflow_dispatch' || inputs.build_android
     runs-on: ubuntu-latest
     steps:
@@ -45,66 +63,31 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - name: Accept Android Licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.x'
+          channel: 'stable'
+          cache: true
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x android/gradlew
-
-      - name: Set default server URL if provided
-        if: ${{ inputs.default_server_url != '' }}
-        run: |
-          echo "photoscoutServerUrl=${{ inputs.default_server_url }}" >> android/gradle.properties
-
-      - name: Build Debug APK
-        working-directory: android
-        run: ./gradlew assembleDebug
-
-      - name: Prepare Keystore for Release
-        id: keystore
-        working-directory: android
+      - name: Build Debug & Release APKs
+        working-directory: mobile
         env:
-          SIGNING_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          DEFAULT_SERVER_URL: ${{ inputs.default_server_url }}
         run: |
-          if [ -n "$SIGNING_KEY" ]; then
-            echo "Using repository secret keystore..."
-            echo "$SIGNING_KEY" | base64 --decode > app/release.keystore
-            echo "ANDROID_KEYSTORE_PATH=app/release.keystore" >> $GITHUB_ENV
-            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> $GITHUB_ENV
-            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> $GITHUB_ENV
-            echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> $GITHUB_ENV
-          else
-            echo "Generating self-signed release keystore for direct installation..."
-            keytool -genkeypair -v -keystore app/release.keystore \
-              -alias photoscout -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass photoscout -keypass photoscout \
-              -dname "CN=PhotoScout, OU=Mobile, O=PhotoScout, L=Sydney, S=NSW, C=AU"
-            echo "ANDROID_KEYSTORE_PATH=app/release.keystore" >> $GITHUB_ENV
-            echo "ANDROID_KEYSTORE_PASSWORD=photoscout" >> $GITHUB_ENV
-            echo "ANDROID_KEY_ALIAS=photoscout" >> $GITHUB_ENV
-            echo "ANDROID_KEY_PASSWORD=photoscout" >> $GITHUB_ENV
+          DART_DEFINES=""
+          if [ -n "$DEFAULT_SERVER_URL" ]; then
+            DART_DEFINES="--dart-define=PHOTOSCOUT_SERVER_URL=$DEFAULT_SERVER_URL"
           fi
+          flutter pub get
+          flutter build apk --debug $DART_DEFINES
+          flutter build apk --release $DART_DEFINES
 
-      - name: Build Release APK
-        working-directory: android
-        run: ./gradlew assembleRelease
-
-      - name: Copy & Rename APKs
+      - name: Copy APKs
         run: |
           mkdir -p dist-mobile
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist-mobile/PhotoScout-debug.apk
-          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk dist-mobile/PhotoScout-release.apk
-          elif [ -f android/app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | tail -1)
-            $BUILD_TOOLS/apksigner sign --ks android/app/release.keystore \
-              --ks-pass pass:photoscout --key-pass pass:photoscout \
-              --out dist-mobile/PhotoScout-release.apk \
-              android/app/build/outputs/apk/release/app-release-unsigned.apk
-          fi
+          cp mobile/build/app/outputs/flutter-apk/app-debug.apk dist-mobile/PhotoScout-debug.apk
+          cp mobile/build/app/outputs/flutter-apk/app-release.apk dist-mobile/PhotoScout-release.apk
 
       - name: Upload Android APK Artifacts
         uses: actions/upload-artifact@v4
@@ -114,6 +97,7 @@ jobs:
           retention-days: 30
 
   ios:
+    needs: [test]
     if: github.event_name != 'workflow_dispatch' || inputs.build_ios
     runs-on: macos-14
     steps:
@@ -122,26 +106,32 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_15.4.app || true
 
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.29.x'
+          channel: 'stable'
+          cache: true
+
       - name: Build iOS App (Unsigned for Sideloading)
+        working-directory: mobile
+        env:
+          DEFAULT_SERVER_URL: ${{ inputs.default_server_url }}
         run: |
-          xcodebuild clean build \
-            -project ios/PhotoScout.xcodeproj \
-            -scheme PhotoScout \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath ios/build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+          DART_DEFINES=""
+          if [ -n "$DEFAULT_SERVER_URL" ]; then
+            DART_DEFINES="--dart-define=PHOTOSCOUT_SERVER_URL=$DEFAULT_SERVER_URL"
+          fi
+          flutter pub get
+          flutter build ios --release --no-codesign $DART_DEFINES
 
       - name: Package Unsigned IPA & App Bundle
         run: |
-          mkdir -p dist-mobile
-          mkdir -p ios/build/Payload
-          cp -R ios/build/Build/Products/Release-iphoneos/PhotoScout.app ios/build/Payload/
-          (cd ios/build && zip -r PhotoScout-unsigned.ipa Payload)
-          cp ios/build/PhotoScout-unsigned.ipa dist-mobile/PhotoScout-unsigned.ipa
-          (cd ios/build/Build/Products/Release-iphoneos && zip -r "$GITHUB_WORKSPACE/dist-mobile/PhotoScout-app.zip" PhotoScout.app)
+          mkdir -p dist-mobile mobile/build/ios/Payload
+          cp -R mobile/build/ios/iphoneos/Runner.app mobile/build/ios/Payload/PhotoScout.app
+          (cd mobile/build/ios && zip -r PhotoScout-unsigned.ipa Payload)
+          cp mobile/build/ios/PhotoScout-unsigned.ipa dist-mobile/PhotoScout-unsigned.ipa
+          (cd mobile/build/ios/iphoneos && zip -r "$GITHUB_WORKSPACE/dist-mobile/PhotoScout-app.zip" Runner.app)
 
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4

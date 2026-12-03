@@ -287,6 +287,50 @@ export async function fetchPage(url: string, opts: { browser?: boolean } = {}): 
 export async function permitted(url: string): Promise<boolean> {
   const site = siteOf(url);
   if (!site) return false;
+  // Sitemaps and crawl delays still come from robots.txt, but a Disallow line
+  // is only treated as a refusal when CRAWLER_RESPECT_ROBOTS asks for it.
+  if (!config.respectRobots) return true;
   const rules = await robotsFor(site, url);
   return isAllowed(rules, new URL(url).pathname + new URL(url).search);
+}
+
+/**
+ * Fetch a sitemap or similar XML document.
+ *
+ * Separate from fetchPage because the crawler otherwise refuses everything
+ * that is not HTML, and XML is exactly what it needs here. The content type is
+ * deliberately not trusted: plenty of sites serve sitemaps as text/plain or
+ * with no type at all. Redirects are walked by hand, as everywhere else.
+ */
+export async function fetchXml(url: string, maxBytes = 8 * 1024 * 1024): Promise<{ url: string; body: string }> {
+  let target = url;
+  let res: Response;
+  for (let hop = 0; ; hop++) {
+    await assertPublicUrl(target);
+    try {
+      res = await publicFetch(target, {
+        headers: { 'User-Agent': config.userAgent, Accept: 'application/xml,text/xml,text/plain,*/*' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(config.requestTimeoutMs),
+      });
+    } catch (err) {
+      throw new FetchError((err as Error).name === 'TimeoutError' ? 'timed out' : (err as Error).message);
+    }
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
+    if (!location) break;
+    if (hop >= MAX_REDIRECTS) throw new FetchError('too many redirects');
+    const next = (() => {
+      try {
+        return new URL(location, target).toString();
+      } catch {
+        return null;
+      }
+    })();
+    if (!next) throw new FetchError('bad redirect');
+    target = next;
+  }
+  if (!res.ok) throw new FetchError(`HTTP ${res.status}`);
+  const buf = await readCapped(res, maxBytes);
+  if (!buf) throw new FetchError('too large');
+  return { url: target, body: buf.toString('utf8') };
 }

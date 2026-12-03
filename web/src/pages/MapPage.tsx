@@ -10,7 +10,8 @@ import { locateControl } from '../map/locateControl.js';
 import SuggestSpot from '../components/SuggestSpot.js';
 import { api, Candidate, type EventItem, FireIncident, Place, Plane, type PlaneInfo, Route, Spot, type TrafficCamera, TrainPosition, User, type WeatherForecast, type WindGridResponse } from '../api.js';
 import { sunLook } from '../map/sunLook.js';
-import { hourAt, pickRadarFrame, RAINVIEWER_INDEX, radarTileUrl, weatherIcon, type RadarIndex } from '../map/weather.js';
+import { hourAt, pickRadarFrame, RAINVIEWER_INDEX, radarTileUrl, type RadarIndex } from '../map/weather.js';
+import { Cloud, Droplets, Sun, UiIcon, WeatherGlyph, Wind, X, popupSvg } from '../components/UiIcon.js';
 import { AirCurrentsOverlay } from '../map/airCurrents.js';
 import {
   CLICKABLE, initFeedLayers, initLayers, PLANE_LAYERS, setImagery, setLayerVisible, setTerrain3d, STYLE_URL, updateCandidates, updateDraft, updateRoads, ROADS_MIN_ZOOM,
@@ -37,6 +38,7 @@ import { decodeEntities, formatWhen } from '../events.js';
 import EventDetail from '../components/EventDetail.js';
 import TimeBar from '../components/TimeBar.js';
 import SpotPanel from '../components/SpotPanel.js';
+import LocationAiCard from '../components/LocationAiCard.js';
 import SpotEditor, { SpotDraft } from '../components/SpotEditor.js';
 import PlaceEditor, { draftToPlace, PlaceDraft, placeToDraft } from '../components/PlaceEditor.js';
 import RouteEditor, { blankRouteDraft, draftToRoute, RouteDraft, routeToDraft } from '../components/RouteEditor.js';
@@ -259,8 +261,11 @@ export default function MapPage({ user }: { user: User | null }) {
     api.settings().then((s) => map.jumpTo({ center: [s.home.lng, s.home.lat], zoom: 10 })).catch(() => {});
   }, [map]);
 
-  // Rail lines: fetched once for the (toggleable) layer.
-  useEffect(() => { api.rail().then(setRail).catch(() => {}); }, []);
+  // Rail lines: lazy-loaded only when the rail or trains overlay is turned on.
+  useEffect(() => {
+    if (!railEffectiveOn || rail) return;
+    api.rail().then(setRail).catch(() => {});
+  }, [railEffectiveOn, rail]);
   useEffect(() => { if (map) { updateRail(map, rail ?? { type: 'FeatureCollection', features: [] }); setLayerVisible(map, ['rail-lines', 'rail-industrial'], railEffectiveOn); } }, [map, rail, railEffectiveOn]);
   useEffect(() => {
     if (!map) return;
@@ -315,7 +320,7 @@ export default function MapPage({ user }: { user: User | null }) {
   useEffect(() => {
     if (!map) return;
     setLayerVisible(map, TRAIN_LAYERS, trainsOn);
-    if (!trainsOn) { trainPopup.current?.remove(); setTrainData([]); return; }
+    if (!trainsOn) { activePopup.current?.remove(); setTrainData([]); return; }
     let stop = false;
     let raw: TrainPosition[] = [];
     // Trains the server couldn't snap go onto the basemap's own rail lines (client fallback; see map/railSnap.ts).
@@ -538,7 +543,7 @@ export default function MapPage({ user }: { user: User | null }) {
     const name = kind === 'plane'
       ? planeName(planeData.find((p) => p.hex === id) ?? { flight: '', hex: id })
       : trainName(trainData.find((t) => t.tripId === id) ?? { route: '', headsign: '' });
-    trainPopup.current?.remove();
+    activePopup.current?.remove();
     setFollowNote('');
     setFollow({ kind, id, name, heading: false });
   }
@@ -1272,7 +1277,7 @@ export default function MapPage({ user }: { user: User | null }) {
           <span>Following <strong>{follow.name}</strong></span>
           <label title="Turn the map to the vehicle's heading"><input type="checkbox" checked={follow.heading}
             onChange={(e) => setFollow({ ...follow, heading: e.target.checked })} />heading</label>
-          <button className="iconbtn iconbtn--ghost" onClick={() => setFollow(null)} title="Stop following" aria-label="Stop following">✕</button>
+          <button className="iconbtn iconbtn--ghost" onClick={() => setFollow(null)} title="Stop following" aria-label="Stop following"><UiIcon icon={X} size={16} /></button>
         </div>
       )}
       {mode !== 'browse' && (mode === 'pick-spot' || mode === 'anchor' || editing?.type !== 'route') && (
@@ -1316,60 +1321,61 @@ export default function MapPage({ user }: { user: User | null }) {
         </div>
       </div>
       <div className="maptools" ref={toolsRef} onScroll={updateToolsFade}>
+        <button className={`chip${eventsOn ? ' active' : ''}`} onClick={() => toggle('events')} title="Show or hide upcoming events on the map">
+          <Swatch cat={category('events')} />{category('events').label}
+        </button>
+        <button className={`chip${goodOnly ? ' active' : ''}`} onClick={() => setGoodOnly(!goodOnly)} title="Only spots whose good times match the map time">Good now</button>
+        <button
+          type="button"
+          className={`chip${mode === 'anchor' || sunAnchor ? ' active' : ''}`}
+          onClick={toggleSunAnchorPlacement}
+          title="Place a sun anchor crosshair to check exact sunrise/sunset bearings"
+        >
+          <UiIcon icon={Sun} size={14} /> {sunAnchor ? `${sunAnchor.lat.toFixed(3)}, ${sunAnchor.lng.toFixed(3)}` : 'Sun anchor'}
+        </button>
+        {sunAnchor && (
+          <button
+            type="button"
+            className="chip"
+            aria-label="Clear sun anchor"
+            title="Clear sun anchor"
+            onClick={() => {
+              setSunAnchor(null);
+              setSunAnchorBearing(null);
+              setMode((m) => (m === 'anchor' ? 'browse' : m));
+            }}
+          >
+            <UiIcon icon={X} size={14} />
+          </button>
+        )}
         <button className={`chip${imagery ? ' active' : ''}`} onClick={() => toggle('imagery')}><Swatch cat={category('imagery')} />{category('imagery').label}</button>
         <button className={`chip${terrain ? ' active' : ''}`} onClick={() => setTerrainOn(!terrain)}>3D</button>
-        <button className={`chip${goodOnly ? ' active' : ''}`} onClick={() => setGoodOnly(!goodOnly)} title="Only spots whose good times match the map time">Good now</button>
-        {user && <Link className="chip" to="/drive" title="Turn-by-turn navigation for the car">Drive</Link>}
         <MapMenus menus={[
-          { label: 'Live', items: [
+          { label: 'Layers', items: [
+            { key: 'weather', label: category('weather').label, swatch: <Swatch cat={category('weather')} />, on: weatherOn, title: 'Rain radar (RainViewer, recent past only) and the forecast at the map centre for the map time', onSelect: () => toggle('weather') },
+            { key: 'night-lights', label: category('night-lights').label, swatch: <Swatch cat={category('night-lights')} />, on: !!vis['night-lights'], title: 'Light pollution / night lights overlay', onSelect: () => toggle('night-lights') },
+            { key: 'routes', label: category('routes').label, swatch: <Swatch cat={category('routes')} />, on: routesOn, title: 'Show or hide saved rolling routes', onSelect: () => toggle('routes') },
             { key: 'planes', label: category('planes').label, swatch: <Swatch cat={category('planes')} />, on: planesOn, title: 'Live aircraft, dead-reckoned 15 minutes ahead', onSelect: () => toggle('planes') },
             { key: 'trains', label: category('trains').label, swatch: <Swatch cat={category('trains')} />, on: trainsOn, title: 'Live passenger train positions, refreshed every 20s (needs a TfNSW key)', onSelect: () => toggle('trains') },
-            { key: 'weather', label: category('weather').label, swatch: <Swatch cat={category('weather')} />, on: weatherOn, title: 'Rain radar (RainViewer, recent past only) and the forecast at the map centre for the map time', onSelect: () => toggle('weather') },
+            { key: 'rail', label: category('rail').label, swatch: <Swatch cat={category('rail')} />, on: railOn, onSelect: () => toggle('rail') },
             { key: 'cameras', label: category('cameras').label, swatch: <Swatch cat={category('cameras')} />, on: camerasOn, title: 'NSW live traffic cameras (TfNSW)', onSelect: () => toggle('cameras') },
             { key: 'fires', label: category('fires').label, swatch: <Swatch cat={category('fires')} />, on: !!vis.fires, onSelect: () => toggle('fires') },
-            ...pluginMenuItems('live'),
-          ] },
-          { label: 'Scout', items: [
+            { key: 'road-quality', label: category('road-quality').label, swatch: <Swatch cat={category('road-quality')} />, on: !!vis['road-quality'], title: 'OpenStreetMap roads from z13: green good, amber fair, red poor/unpaved, grey unknown.', onSelect: () => toggle('road-quality') },
             { key: 'candidates', label: category('candidates').label, swatch: <Swatch cat={category('candidates')} />, on: candidatesOn, title: 'OpenStreetMap viewpoints, ruins and other candidates', onSelect: () => toggle('candidates') },
-            { key: 'events', label: category('events').label, swatch: <Swatch cat={category('events')} />, on: !!eventsOn, title: 'Upcoming events from Event Scout that have a location', onSelect: () => toggle('events') },
-            { key: 'road-quality', label: category('road-quality').label, swatch: <Swatch cat={category('road-quality')} />, on: !!vis['road-quality'], title: 'OpenStreetMap roads from z13: green good, amber fair, red poor/unpaved, grey unknown. Surface tags are incomplete, so grey and fair are often guesses.', onSelect: () => toggle('road-quality') },
-            { key: 'rail', label: category('rail').label, swatch: <Swatch cat={category('rail')} />, on: railOn, onSelect: () => toggle('rail') },
-            { key: 'routes', label: category('routes').label, swatch: <Swatch cat={category('routes')} />, on: routesOn, title: 'Show or hide saved routes', onSelect: () => toggle('routes') },
+            ...pluginMenuItems('live'),
             ...pluginMenuItems('scout'),
           ] },
           ...(user && !editing ? [{ label: '+ Add', items: [
             { key: 'spot', label: 'Spot (pick on map)', onSelect: () => setMode(mode === 'pick-spot' ? 'browse' : 'pick-spot') },
-            { key: 'suggest', label: 'Suggest a public spot', title: 'Send a place to the moderators for the public map. Right-click or long-press the map to pick the place', onSelect: () => setSuggestAt({ lat: centre.lat, lng: centre.lng }) },
-            { key: 'spot-here', label: 'Spot here', onSelect: () => { setSelected(null); setEditing({ type: 'spot', draft: newSpot(centre.lat, centre.lng) }); } },
-            { key: 'route', label: 'Route', onSelect: () => openRouteEdit(blankRouteDraft()) },
+            { key: 'route', label: 'Rolling route', onSelect: () => openRouteEdit(blankRouteDraft()) },
             { key: 'place', label: 'Place', onSelect: () => {
               setSelected(null);
               setEditing({ type: 'place', draft: { name: '', notes: '', access: '', visibility: 'private', lat: centre.lat, lng: centre.lng, kind: 'polygon', coords: [] } });
               setMode('draw');
             } },
+            { key: 'suggest', label: 'Suggest a public spot', title: 'Send a place to the moderators for the public map. Right-click or long-press the map to pick the place', onSelect: () => setSuggestAt({ lat: centre.lat, lng: centre.lng }) },
           ] }] : []),
         ]} />
-      </div>
-      <div className="sunanchor-controls" role="group" aria-label="Sun anchor controls">
-        <button
-          type="button"
-          className={mode === 'anchor' ? 'active' : ''}
-          onClick={toggleSunAnchorPlacement}
-        >
-          Place anchor
-        </button>
-        <button
-          type="button"
-          disabled={!sunAnchor}
-          onClick={() => {
-            setSunAnchor(null);
-            setSunAnchorBearing(null);
-            setMode((m) => (m === 'anchor' ? 'browse' : m));
-          }}
-        >
-          Clear
-        </button>
-        <span>{sunAnchor ? `${sunAnchor.lat.toFixed(5)}, ${sunAnchor.lng.toFixed(5)}` : 'No anchor set'}</span>
       </div>
 
       {panelOpen && (
@@ -1383,7 +1389,7 @@ export default function MapPage({ user }: { user: User | null }) {
           >
             <span className="panel__grab" aria-hidden="true" />
           </button>
-          <button className="panel__close" onClick={closePanel} title="Close">✕</button>
+          <button type="button" className="panel__close" onClick={closePanel} title="Close" aria-label="Close"><UiIcon icon={X} size={16} /></button>
           {editing?.type === 'spot' && (
             <SpotEditor key={editing.draft.id ?? 'new'} map={map} draft={editing.draft} places={places}
               onChange={(draft) => setEditing({ type: 'spot', draft })} onSave={() => saveSpot(editing.draft)} onCancel={cancelEdit} />
@@ -1448,14 +1454,18 @@ export default function MapPage({ user }: { user: User | null }) {
                 onEdit={() => { setEditing({ type: 'spot', draft: { ...selectedSpot } }); focus(selectedSpot.lng, selectedSpot.lat); }}
                 onDelete={() => void deleteSpot(selectedSpot)}
                 onMove={async (lat, lng) => { await api.updateSpot(selectedSpot.id, { lat, lng }); await reload(); focus(lng, lat); }}
-                onCreateSpotAt={(lat, lng) => createSpotAt(lat, lng, selectedSpot.placeId)} />
-              <SunBearingPlanner
-                lat={selectedSpot.lat}
-                lng={selectedSpot.lng}
-                defaultBearingDeg={selectedSunBearing}
-                label={sunAnchor ? 'Sun anchor plan' : 'Bearing plan'}
-                onApplyTime={setTime}
-              />
+                onCreateSpotAt={(lat, lng) => createSpotAt(lat, lng, selectedSpot.placeId)}
+                onReload={reload} />
+              <details className="sunplan-fold" open={Boolean(sunAnchor)}>
+                <summary>{sunAnchor ? 'Sun anchor bearing plan' : 'Exact bearing sun finder'}</summary>
+                <SunBearingPlanner
+                  lat={selectedSpot.lat}
+                  lng={selectedSpot.lng}
+                  defaultBearingDeg={selectedSunBearing}
+                  label={sunAnchor ? 'Sun anchor plan' : 'Bearing plan'}
+                  onApplyTime={setTime}
+                />
+              </details>
             </>
           )}
           {!editing && selectedPlace && (
@@ -1487,7 +1497,6 @@ export default function MapPage({ user }: { user: User | null }) {
               {selectedRoute.notes && <p className="panel__notes">{selectedRoute.notes}</p>}
               <div className="panel__actions">
                 <Link to={`/plan?route=${selectedRoute.id}`}><button>Plan shoot</button></Link>
-                {user && <Link to={`/drive?route=${selectedRoute.id}`}><button>Drive it</button></Link>}
                 {canEdit(selectedRoute.ownerId) && <><button className="primary" onClick={() => openRouteEdit(routeToDraft(selectedRoute))}>Edit</button><button className="danger" onClick={() => void deleteRoute(selectedRoute)}>Delete</button></>}
               </div>
             </>
@@ -1498,6 +1507,14 @@ export default function MapPage({ user }: { user: User | null }) {
               <p className="hint">OpenStreetMap · {selectedCandidate.source}/{selectedCandidate.ref}</p>
               {Object.keys(selectedCandidate.tags).length > 0 && (
                 <div className="chiprow">{Object.entries(selectedCandidate.tags).map(([k, v]) => <span key={k} className="chip">{k}={v}</span>)}</div>
+              )}
+              {user && (
+                <LocationAiCard
+                  kind="candidate"
+                  id={selectedCandidate.id}
+                  initial={selectedCandidate.aiEnrichment}
+                  onEnriched={(ai) => setCandidates((list) => list.map((c) => (c.id === selectedCandidate.id ? { ...c, aiEnrichment: ai } : c)))}
+                />
               )}
               {user && <div className="panel__actions"><button className="primary" onClick={() => void promoteCandidate(selectedCandidate)}>Promote to spot</button></div>}
             </>
@@ -1510,11 +1527,11 @@ export default function MapPage({ user }: { user: User | null }) {
       {weatherOn && forecast && (
         <div className="wxpill" role="status" title={wxHour ? `Forecast for the map centre at ${new Date(wxHour.time).toLocaleString()} (Open-Meteo)` : undefined}>
           {wxHour ? (<>
-            <span className="wxpill__icon">{weatherIcon(wxHour, wxNight)}</span>
+            <span className="wxpill__icon"><WeatherGlyph fogLikely={wxHour.fogLikely} cloudPct={wxHour.cloudPct} weatherCode={wxHour.weatherCode} night={wxNight} size={16} /></span>
             {wxHour.tempC != null && <strong>{Math.round(wxHour.tempC)}°</strong>}
-            <span>☁ {wxHour.cloudPct ?? '–'}%</span>
-            <span>💧 {wxHour.precipMm ?? 0} mm{wxHour.precipProbPct != null ? ` · ${wxHour.precipProbPct}%` : ''}</span>
-            <span>💨 {wxHour.windKmh != null ? Math.round(wxHour.windKmh) : '–'}{wxHour.gustKmh != null ? `–${Math.round(wxHour.gustKmh)}` : ''} km/h</span>
+            <span><UiIcon icon={Cloud} size={14} /> {wxHour.cloudPct ?? '–'}%</span>
+            <span><UiIcon icon={Droplets} size={14} /> {wxHour.precipMm ?? 0} mm{wxHour.precipProbPct != null ? ` · ${wxHour.precipProbPct}%` : ''}</span>
+            <span><UiIcon icon={Wind} size={14} /> {wxHour.windKmh != null ? Math.round(wxHour.windKmh) : '–'}{wxHour.gustKmh != null ? `–${Math.round(wxHour.gustKmh)}` : ''} km/h</span>
             {wxHour.fogLikely && <span className="wxpill__warn">fog</span>}
           </>) : <span className="wxpill__muted">No forecast for this time</span>}
           {!radarFrame && <span className="wxpill__muted" title="RainViewer only has the last ~2 hours">· radar n/a at this time</span>}
@@ -1537,14 +1554,17 @@ function delayText(sec: number): string {
   return min > 0 ? `${min} min late` : `${-min} min early`;
 }
 
-const trainPopup: { current: Popup | null } = { current: null };
+const activePopup: { current: Popup | null } = { current: null };
 
 /** A small popup for a train marker: route, headsign, live/estimated and delay, and a Follow button. */
 function showTrainPopup(map: MlMap, f: GeoJSON.Feature, onFollow?: (id: string) => void) {
   const p = (f.properties ?? {}) as { id?: string; route?: string; headsign?: string; serviceName?: string; status?: string; delaySec?: number };
   const live = p.status === 'live';
+  const dot = live
+    ? '<span aria-hidden="true" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green,#22c55e);vertical-align:middle;margin-right:5px"></span>'
+    : '<span aria-hidden="true" style="display:inline-block;width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor;opacity:0.65;vertical-align:middle;margin-right:5px;box-sizing:border-box"></span>';
   const html = `<strong>${escapeHtml(p.serviceName || p.route || 'Train')}</strong>${!p.serviceName && p.headsign ? ` → ${escapeHtml(p.headsign)}` : ''}<br/>`
-    + `<span>${live ? '● Live position' : '○ Scheduled estimate'} · ${delayText(Number(p.delaySec ?? 0))}</span>`
+    + `<span>${dot}${live ? 'Live position' : 'Scheduled estimate'} · ${delayText(Number(p.delaySec ?? 0))}</span>`
     + (onFollow && p.id ? '<br/><button class="popup-follow" type="button">Follow</button>' : '');
   openPopup(map, (f.geometry as GeoJSON.Point).coordinates as [number, number], html, onFollow && p.id ? () => onFollow(p.id!) : undefined);
 }
@@ -1563,7 +1583,7 @@ function showPlanePopup(map: MlMap, p: Plane, onFollow: (hex: string) => void) {
   const popup = openPopup(map, [p.lon, p.lat], buildPlanePopupHtml(p), () => onFollow(p.hex));
   api.planeInfo(p.hex, p.flight || undefined)
     .then((info) => {
-      if (trainPopup.current === popup && popup.isOpen()) {
+      if (activePopup.current === popup && popup.isOpen()) {
         popup.setHTML(buildPlanePopupHtml(p, info));
         popup.getElement()?.querySelector('.popup-follow')?.addEventListener('click', () => { popup.remove(); onFollow(p.hex); });
       }
@@ -1572,13 +1592,13 @@ function showPlanePopup(map: MlMap, p: Plane, onFollow: (hex: string) => void) {
 }
 
 function showRailPassPopup(map: MlMap, lat: number, lng: number) {
-  const popup = openPopup(map, [lng, lat], '<div role="status" aria-live="polite"><strong>Passenger trains</strong><br/><span>Loading passes…</span></div>');
+  const popup = openPopup(map, [lng, lat], '<div role="status" aria-live="polite"><strong>Passenger trains</strong><br/><span>Loading passes</span></div>');
   api.trainPassesAt(lat, lng, 6)
     .then((result) => {
-      if (trainPopup.current === popup) popup.setHTML(buildRailPassPopupHtml(result));
+      if (activePopup.current === popup) popup.setHTML(buildRailPassPopupHtml(result));
     })
     .catch((err) => {
-      if (trainPopup.current === popup) popup.setHTML(`<div role="alert"><strong>Passenger trains</strong><br/><span>${escapeHtml((err as Error).message)}</span></div>`);
+      if (activePopup.current === popup) popup.setHTML(`<div role="alert"><strong>Passenger trains</strong><br/><span>${escapeHtml((err as Error).message)}</span></div>`);
     });
 }
 
@@ -1586,8 +1606,8 @@ function showRailPassPopup(map: MlMap, lat: number, lng: number) {
 function showEventPopup(map: MlMap, at: [number, number], ev: EventItem, onOpen: () => void) {
   const place = decodeEntities(ev.venueName || ev.address || ev.locality);
   const html = `<strong>${escapeHtml(decodeEntities(ev.title))}</strong><br/><span>${escapeHtml(formatWhen(ev))}</span>`
-    + (ev.community ? '<br/><span>👥 Community event</span>' : '')
-    + (place ? `<br/><span>📍 ${escapeHtml(place)}</span>` : '')
+    + (ev.community ? `<br/><span>${popupSvg('users', 14)} Community event</span>` : '')
+    + (place ? `<br/><span>${popupSvg('pin', 14)} ${escapeHtml(place)}</span>` : '')
     + '<br/><button class="popup-follow" type="button">Details</button>';
   openPopup(map, at, html, onOpen);
 }
@@ -1659,7 +1679,7 @@ function openCameraLightbox(src: string, caption: string) {
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-label', caption);
   box.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(caption)}" /><div class="lightbox__caption">${escapeHtml(caption)}</div>`
-    + `<button type="button" class="lightbox__close" aria-label="Close">✕</button>`;
+    + `<button type="button" class="lightbox__close" aria-label="Close">${popupSvg('close', 16)}</button>`;
   const close = () => { box.remove(); window.removeEventListener('keydown', onKey); };
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
   box.addEventListener('click', close);
@@ -1669,9 +1689,9 @@ function openCameraLightbox(src: string, caption: string) {
 }
 
 function openPopup(map: MlMap, at: [number, number], html: string, onFollow?: () => void) {
-  trainPopup.current?.remove();
+  activePopup.current?.remove();
   const popup = new Popup({ closeButton: true, offset: 10 }).setLngLat(at).setHTML(html).addTo(map);
   popup.getElement()?.querySelector('.popup-follow')?.addEventListener('click', () => { popup.remove(); onFollow?.(); });
-  trainPopup.current = popup;
+  activePopup.current = popup;
   return popup;
 }

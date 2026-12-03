@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { needsAuth, canRead, canEdit, isStaff, handleFrom, isAdminAccount, originAllowed, HANDLE, SessionUser } from '../src/auth.js';
+import { needsAuth, canRead, canEdit, isStaff, handleFrom, isAdminAccount, originAllowed, HANDLE, SessionUser, SESSION_COOKIE, cookieName, readHostCookie } from '../src/auth.js';
 
 const admin: SessionUser = { id: 'admin-1', role: 'admin' };
 const contributor: SessionUser = { id: 'contrib-1', role: 'contributor' };
@@ -33,10 +33,10 @@ test('needsAuth: signing in and out, the version and a share token need no sessi
 
 test('needsAuth: with public reads on, a visitor may read the public map and nothing else', () => {
   for (const open of ['/api/spots', '/api/spots/abc', '/api/places', '/api/places/abc', '/api/routes', '/api/routes/abc',
-    '/api/spots/abc/photos', '/api/photos/abc/file', '/api/photos/abc/thumb', '/api/Spots/', '/api/spots?bbox=1,2,3,4', '/api/settings', '/api/rail', '/api/fires', '/api/aurora', '/api/events', '/api/events/solo-12', '/api/Events/',
-    '/api/profiles/Alice', '/api/Profiles/Alice/', '/api/community-events', '/api/community-events/abc', '/api/kit/photos/abc/file', '/api/kit/photos/abc/thumb',
+    '/api/spots/abc/photos', '/api/spots/abc/light', '/api/spots/abc/shoot-plan', '/api/light', '/api/light/bearing',
+    '/api/photos/abc/file', '/api/photos/abc/thumb', '/api/Spots/', '/api/spots?bbox=1,2,3,4', '/api/settings', '/api/rail', '/api/fires', '/api/aurora', '/api/events', '/api/events/solo-12', '/api/Events/',
+    '/api/community-events', '/api/community-events/abc',
     '/api/events/solo-12/rsvp', '/api/community-events/abc/rsvp',
-    '/api/feed', '/api/feed?scope=all&before=2030-01-01T00:00:00Z', '/api/posts/abc/comments',
     '/api/plugins-web']) {
     assert.equal(needsAuth('GET', open, noPlugins, PUBLIC), false, open);
     assert.equal(needsAuth('HEAD', open, noPlugins, PUBLIC), false, `HEAD ${open}`);
@@ -47,10 +47,8 @@ test('needsAuth: with public reads on, a visitor may read the public map and not
   assert.equal(needsAuth('GET', '/api/radio/stations/abc/listen', noPlugins, PUBLIC), true);
   // Writes to the new resources are never open, whatever their path.
   for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-    for (const path of ['/api/profiles/Alice', '/api/follows/Alice', '/api/kit/rides', '/api/kit/rides/abc', '/api/kit/gear/abc', '/api/kit/photos/abc', '/api/kit/photos/abc/file',
-      '/api/community-events', '/api/community-events/abc', '/api/community-events/abc/rsvp', '/api/events/solo-12/rsvp',
-      '/api/feed', '/api/checkins', '/api/posts/abc', '/api/posts/abc/vote', '/api/posts/abc/comments', '/api/comments/abc',
-      '/api/chat', '/api/chat/abc', '/api/reports', '/api/reports/abc/resolve']) {
+    for (const path of ['/api/community-events', '/api/community-events/abc', '/api/community-events/abc/rsvp', '/api/events/solo-12/rsvp',
+      '/api/reports', '/api/reports/abc/resolve', '/api/api-keys']) {
       assert.equal(needsAuth(method, path, noPlugins, PUBLIC), true, `${method} ${path}`);
     }
   }
@@ -79,9 +77,10 @@ test('needsAuth: every write needs a session, in either mode', () => {
 
 /** Every GET a visitor may make when public reads are on: the whole of ANONYMOUS_READS, one path each. */
 const PUBLIC_MAP_READS = ['/api/spots', '/api/spots/abc', '/api/places', '/api/places/abc', '/api/routes', '/api/routes/abc',
-  '/api/spots/abc/photos', '/api/photos/abc/file', '/api/photos/abc/thumb', '/api/settings', '/api/rail', '/api/fires', '/api/aurora',
-  '/api/events', '/api/events/solo-12', '/api/events/solo-12/rsvp', '/api/flyer/abc/def', '/api/profiles/Alice', '/api/community-events',
-  '/api/community-events/abc', '/api/community-events/abc/rsvp', '/api/kit/photos/abc/file', '/api/kit/photos/abc/thumb', '/api/feed', '/api/posts/abc/comments',
+  '/api/spots/abc/photos', '/api/spots/abc/light', '/api/spots/abc/shoot-plan', '/api/light', '/api/light/bearing',
+  '/api/photos/abc/file', '/api/photos/abc/thumb', '/api/settings', '/api/rail', '/api/fires', '/api/aurora',
+  '/api/events', '/api/events/solo-12', '/api/events/solo-12/rsvp', '/api/flyer/abc/def', '/api/community-events',
+  '/api/community-events/abc', '/api/community-events/abc/rsvp',
   '/api/plugins-web'];
 
 test('needsAuth: private is the default, and then even the public map needs a session', () => {
@@ -175,4 +174,11 @@ test('canEdit: owner or admin only, never anonymous', () => {
   assert.equal(canEdit(contributor.id, otherContributor), false);
   assert.equal(canEdit(contributor.id, contributor), true);
   assert.equal(canEdit(contributor.id, admin), true);
+});
+
+test('cookieName and readHostCookie strip __Host- over plain HTTP and accept either on read', () => {
+  assert.equal(cookieName(SESSION_COOKIE, true), '__Host-ps_session');
+  assert.equal(cookieName(SESSION_COOKIE, false), 'ps_session');
+  assert.equal(readHostCookie('ps_session=abc', SESSION_COOKIE), 'abc');
+  assert.equal(readHostCookie('__Host-ps_session=xyz; ps_session=abc', SESSION_COOKIE), 'xyz');
 });

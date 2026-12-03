@@ -39,8 +39,8 @@ function Privacy() {
 
       <h2>Your location</h2>
       <p>
-        The map and Drive use your device's location only after your browser asks you and you agree. It stays on your
-        device, apart from the start and end of a route you ask directions for.
+        The map uses your device's location only after your browser asks you and you agree. It stays on your
+        device, apart from route waypoints you ask to snap to roads.
       </p>
 
       <h2>Who else sees it</h2>
@@ -110,12 +110,10 @@ function Terms() {
         where it's needed.
       </p>
 
-      <h2>Spots, routes and driving</h2>
+      <h2>Spots and routes</h2>
       <p>
-        Spots, access notes, routes, directions and event details come from other users and public sources and may be
-        wrong or out of date. Check access and permissions yourself and obey the law, signs and landowners. Directions
-        and Drive are a guide only: watch the road, follow road rules, and don't handle your phone while driving. On a
-        group drive, each driver is responsible for their own driving.
+        Spots, access notes, routes and event details come from other users and public sources and may be
+        wrong or out of date. Check access and permissions yourself and obey the law, signs and landowners.
       </p>
 
       <h2>The service</h2>

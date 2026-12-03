@@ -1,14 +1,12 @@
 import { app } from './app.js';
-import { attachRealtime } from './realtime.js';
 import { runDueTasksOnStartup, startScheduler } from './tasks/scheduler.js';
 import { startEvents } from './events/index.js';
 import { installBundledPlugins, pluginRuntime } from './plugins/host.js';
 
 const PORT = Number(process.env.API_PORT ?? 3003);
-const server = app.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`photoscout server listening on http://localhost:${PORT}`);
 });
-attachRealtime(server);
 
 startScheduler();
 void startEvents();

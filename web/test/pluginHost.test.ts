@@ -9,7 +9,6 @@ import { isBundlePath, loadWebPlugins, parseEntries } from '../src/plugins/loade
 import { createPoll } from '../src/plugins/poll.js';
 import { PluginView, legendCategory } from '../src/plugins/react.js';
 import { PluginRegistry, pluginRoute, type MapAttachment } from '../src/plugins/registry.js';
-import { nearestAlert } from '../src/plugins/nearestAlert.js';
 import { groupsWith, isPluginTabHash, tabFromHash } from '../src/settings/tabs.js';
 import example from './fixtures/example-plugin/web.js';
 
@@ -108,7 +107,6 @@ test('a bundle loads end to end: legend entry, layer, settings tab, panels and d
   assert.equal(typeof snap.settingsTabs[0].view.component, 'function', 'a React component view');
   assert.deepEqual(snap.cornerPanels.map((c) => [c.id, c.whileOn]), [[`${ID}:hint`, `${ID}:places`]]);
   assert.deepEqual(snap.sidePanels.map((p) => p.id), [`${ID}:detail`]);
-  assert.deepEqual(snap.driveSources.map((d) => d.id), [`${ID}:places`]);
 
   // the map: onReady adds the scoped source and layer, hidden because the toggle is off
   registry.attachMap(attachment);
@@ -329,7 +327,7 @@ test('disposing a plugin removes its contributions, its polls and its layers fro
   assert.ok(map.layers.has(`${ID}:points`));
   registry.dispose(ID);
   const snap = registry.getSnapshot();
-  assert.equal(snap.legend.length + snap.settingsTabs.length + snap.cornerPanels.length + snap.sidePanels.length + snap.driveSources.length, 0);
+  assert.equal(snap.legend.length + snap.settingsTabs.length + snap.cornerPanels.length + snap.sidePanels.length, 0);
   assert.equal(map.layers.size, 0);
   assert.equal(map.sources.size, 0);
 });
@@ -360,9 +358,17 @@ test('plugin settings tabs join the menu groups, and their hashes resolve once t
   const tab = { id: `${ID}:main`, label: 'Example', group: 'Map' as const, admin: true };
   const own = { id: `${ID}:other`, label: 'Other', group: 'Plugins' as const, admin: false };
   const groups = groupsWith([tab, own]);
-  assert.deepEqual(groups.map((g) => g.label), ['You', 'Map', 'Events', 'Busy places', 'Plugins', 'Admin']);
-  assert.deepEqual(groups[1].tabs.map((t) => t.id), ['areas', 'feeds', `${ID}:main`]);
-  assert.deepEqual(groups[4].tabs, [{ id: `${ID}:other`, label: 'Other', admin: false }]);
+  assert.deepEqual(groups.map((g) => g.label), [
+    'You & Map',
+    'Events & Ingestion',
+    'AI & Decisions',
+    'Busy places',
+    'Moderation & Ops',
+    'Plugins',
+    'System',
+  ]);
+  assert.deepEqual(groups[0].tabs.map((t) => t.id), ['account', 'areas', 'feeds', `${ID}:main`]);
+  assert.deepEqual(groups[5].tabs, [{ id: `${ID}:other`, label: 'Other', admin: false }]);
 
   assert.equal(tabFromHash(`#${ID}:main`), 'areas', 'unknown until the plugin has loaded');
   assert.equal(tabFromHash(`#${ID}:main`, [`${ID}:main`]), `${ID}:main`);
@@ -374,15 +380,6 @@ test('a legend entry becomes a core Category, so the Legend and menus draw it un
   const cat = legendCategory({ globalKey: `${ID}:places`, pluginId: ID, key: 'places', label: 'P', swatch: { kind: 'glyph', color: '#10b981', glyph: '📻' }, menu: 'live', defaultOn: true, on: false });
   assert.deepEqual([cat.key, cat.label, cat.group, cat.swatch, cat.glyph, cat.color, cat.defaultOn], [`${ID}:places`, 'P', 'Overlays', 'glyph', '📻', '#10b981', true]);
   assert.equal(cat.match({ id: 'anything', type: 'circle' }), false);
-});
-
-test('drive: the nearest alert within range wins', () => {
-  const here: [number, number] = [149.5, -33.4];
-  const near = { id: 'a', point: [149.5005, -33.4] as [number, number], title: 'Near' };
-  const far = { id: 'b', point: [149.52, -33.4] as [number, number], title: 'Far' };
-  assert.equal(nearestAlert({ x: [far, near] }, here)?.alert.id, 'a');
-  assert.equal(nearestAlert({ x: [far] }, here), null);
-  assert.equal(nearestAlert({ x: [near] }, null), null);
 });
 
 test('poll: immediate first request, then the interval, never faster than the gap, and stops when asked', async () => {

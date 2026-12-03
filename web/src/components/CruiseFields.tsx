@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Cruise, CruiseInput, Route, RouteType } from '../api.js';
-import { fromLocalInput, toLocalInput } from '../kit.js';
+import { fromLocalInput, toLocalInput } from '../time.js';
 import CruiseMap from './CruiseMap.js';
 
 /** The cruise part of the event form, as the fields hold it. */

@@ -33,7 +33,18 @@ export default function MultiSelect({
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      return;
+    }
+    // Long lists get a filter field; short ones do not need the extra step.
+    if (options.length > 6) searchRef.current?.focus();
+  }, [open, options.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -57,6 +68,9 @@ export default function MultiSelect({
   const summary =
     value.length === 0 ? allLabel : value.length === 1 ? labelOf(value[0]) : `${labelOf(value[0])} +${value.length - 1}`;
   const toggle = (v: string): void => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
+  const searchable = options.length > 6;
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? options.filter((o) => o.label.toLowerCase().includes(needle)) : options;
 
   return (
     <div className="multi" ref={ref}>
@@ -80,14 +94,38 @@ export default function MultiSelect({
               Clear
             </button>
           </div>
-          {options.map((o) => (
-            <label key={o.value} className={`multi__option${o.divider ? ' multi__option--divider' : ''}`}>
+          {searchable && (
+            <input
+              ref={searchRef}
+              className="multi__search"
+              type="search"
+              value={query}
+              placeholder={`Search ${label.toLowerCase()}…`}
+              aria-label={`Search ${label.toLowerCase()}`}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter ticks the first match, so a filter can be chosen
+                // without moving off the keyboard.
+                if (e.key === 'Enter' && shown[0]) {
+                  e.preventDefault();
+                  toggle(shown[0].value);
+                }
+              }}
+            />
+          )}
+          {shown.map((o) => (
+            <label
+              key={o.value}
+              className={`multi__option${o.divider && !needle ? ' multi__option--divider' : ''}`}
+            >
               <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} />
               <span className="multi__label">{o.label}</span>
               {o.count != null && <span className="multi__count">{o.count}</span>}
             </label>
           ))}
-          {options.length === 0 && <p className="multi__none">Nothing to choose from yet.</p>}
+          {shown.length === 0 && (
+            <p className="multi__none">{options.length === 0 ? 'Nothing to choose from yet.' : 'No matches.'}</p>
+          )}
         </div>
       )}
     </div>

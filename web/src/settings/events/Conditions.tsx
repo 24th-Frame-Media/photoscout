@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Camera, Moon, Sun, UiIcon } from '../../components/UiIcon.js';
 import { api, MoonInfo, PhotoConditions, SunDay, WeatherDay } from './api.js';
 import { isNotSetUp, SetUpNotice } from './shared.js';
 
@@ -13,21 +14,12 @@ function cloudNote(pct: number): string {
   return 'overcast, soft light';
 }
 
-function moonGlyph(illumination: number, phase: string): string {
-  if (phase === 'New moon') return '🌑';
-  if (phase === 'Full moon') return '🌕';
-  const waxing = phase.startsWith('Waxing') || phase === 'First quarter';
-  if (illumination < 35) return waxing ? '🌒' : '🌘';
-  if (illumination < 65) return waxing ? '🌓' : '🌗';
-  return waxing ? '🌔' : '🌖';
-}
-
 /** The date the figures are for, read off the sun day so a tab left open overnight is not misleading. */
 const dayDate = (sun: SunDay): string =>
   new Date(`${sun.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 
 function DayBlock({ label, sun, weather, moon }: { label: string; sun: SunDay; weather: WeatherDay | null; moon: MoonInfo }) {
-  const rows: [string, string, string?][] = [
+  const rows: [string, ReactNode, string?][] = [
     ['Golden hour', span(sun.goldenMorning)],
     ['Golden hour', span(sun.goldenEvening)],
     ['Blue hour', span(sun.blueMorning)],
@@ -40,7 +32,7 @@ function DayBlock({ label, sun, weather, moon }: { label: string; sun: SunDay; w
     rows.push(['Rain / UV', weather.rainChance != null ? `${weather.rainChance}%` : '—',
       [weather.uvMax != null ? `UV ${weather.uvMax.toFixed(1)}` : '', weather.windMax != null ? `${Math.round(weather.windMax)} km/h` : ''].filter(Boolean).join(' · ') || undefined]);
   }
-  rows.push(['Moon', `${moonGlyph(moon.illumination, moon.phase)} ${moon.phase}`, `${moon.illumination}% lit`]);
+  rows.push(['Moon', <><UiIcon icon={moon.phase === 'Full moon' ? Sun : Moon} size={14} /> {moon.phase}</>, `${moon.illumination}% lit`]);
   return (
     <table className="triptable">
       <thead><tr><th colSpan={2}>{label} <span className="hint">{dayDate(sun)}</span></th></tr></thead>
@@ -73,9 +65,9 @@ export default function Conditions() {
   if (notSetUp) return <SetUpNotice />;
   return (
     <section>
-      <h2>📷 Conditions {data?.location && <span className="hint">{data.location.city}</span>}</h2>
+      <h2><UiIcon icon={Camera} size={18} /> Conditions {data?.location && <span className="hint">{data.location.city}</span>}</h2>
       {error && <p className="status-line error">{error}</p>}
-      {!data ? (!error && <p className="hint">Loading conditions…</p>) : (
+      {!data ? (!error && <p className="hint">Loading conditions</p>) : (
         <>
           {data.now && (
             <p>

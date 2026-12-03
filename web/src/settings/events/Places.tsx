@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { MapPin, UiIcon } from '../../components/UiIcon.js';
 import { api, DensityArea, ShootVerdict, VenueHistory, VenueReading } from './api.js';
 import BusyChart, { busyColour } from './BusyChart.js';
 import { isNotSetUp, SetUpNotice } from './shared.js';
@@ -74,7 +75,7 @@ export default function Places() {
 
   return (
     <section>
-      <h2>📍 Places</h2>
+      <h2><UiIcon icon={MapPin} size={18} /> Places</h2>
       <p className="hint">Venues the density sampler tracks, with how busy each is now and how busy it usually is.</p>
       <div className="places__bar">
         {areas.length > 1 && (
@@ -90,7 +91,7 @@ export default function Places() {
         <span className="hint">{shown.length} of {venues.length}</span>
       </div>
       {error && <p className="status-line error">{error}</p>}
-      {venues.length === 0 && !error && <p className="hint">No places tracked yet. Enable venue density under Density, then use Rebuild venue list.</p>}
+      {venues.length === 0 && !error && <p className="hint">No places tracked. Enable venue density under Density, then use Rebuild venue list.</p>}
 
       <ul className="places__list">
         {shown.map((v) => {
@@ -111,7 +112,7 @@ export default function Places() {
 
               {expanded && (
                 <div className="places__detail">
-                  {!h ? <p className="hint">Loading…</p> : (
+                  {!h ? <p className="hint">Loading</p> : (
                     <>
                       {h.now && <p className="places__verdict"><ShootBadge shoot={h.now} /> <span>{h.now.why}</span></p>}
                       <p><Link to={`/?lat=${v.lat}&lng=${v.lon}`}>Show on the map</Link></p>

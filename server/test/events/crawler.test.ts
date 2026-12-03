@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  crawlerConfigFrom, FLYER_BONUS, GOOD_WEIGHT, outcomeOfEvent, tallyVerdicts, UNPLACED_FACTOR,
+  areaVenueTerms, crawlerConfigFrom, FLYER_BONUS, GOOD_WEIGHT, outcomeOfEvent, tallyVerdicts, UNPLACED_FACTOR,
 } from '../../src/events/sources/crawler.js';
 import { DEFAULT_SETTINGS } from '../../src/events/sources/types.js';
 
@@ -112,4 +112,19 @@ test('a find is good when it is shown, worth more with a flyer, and bad when cul
     { foundOn: 'https://a.example/whats-on', good: GOOD_WEIGHT + FLYER_BONUS + GOOD_WEIGHT + GOOD_WEIGHT * UNPLACED_FACTOR, bad: 2 },
     { foundOn: 'https://b.example/', good: 0, bad: 1 },
   ]);
+});
+
+test('areaVenueTerms offers a town its own venues, deduped and capped', () => {
+  const events = [
+    { area: 'Bathurst', venueName: 'Bathurst Memorial Entertainment Centre' },
+    { area: 'bathurst', venueName: 'bathurst memorial entertainment centre' },
+    { area: 'Bathurst', venueName: 'Bathurst Showground' },
+    { area: 'Orange', venueName: 'Orange Civic Theatre' },
+    { area: 'Bathurst', venueName: '' },
+  ];
+  assert.deepEqual(areaVenueTerms(events, 'Bathurst'), [
+    'Bathurst Memorial Entertainment Centre events',
+    'Bathurst Showground events',
+  ]);
+  assert.deepEqual(areaVenueTerms(events, 'Nowhere'), []);
 });

@@ -30,6 +30,10 @@ export interface EventItem {
   /** A stored copy of the flyer (see /api/flyer) or an https picture, or '' when there is none that a browser could load. */
   imageUrl: string;
   category: string;
+  /** The second level under the category, e.g. Track day; absent when none fits. */
+  subcategory?: string;
+  vehicles?: string[];
+  disciplines?: string[];
   priceText: string;
   isOnline: boolean;
   /** The start carries a day and no clock time. */
@@ -84,6 +88,8 @@ export function publicEvent(raw: unknown): EventItem | null {
   const sources = Array.isArray(ev.sources) ? ev.sources : [];
   // The copy this server holds first: a scraped address can stop answering, and the copy cannot.
   const stored = images.find((src) => flyerPathOf(src));
+  const vehicles = Array.isArray(ev.vehicles) ? ev.vehicles.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+  const disciplines = Array.isArray(ev.disciplines) ? ev.disciplines.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
   return {
     group,
     title: str(ev.title),
@@ -97,6 +103,9 @@ export function publicEvent(raw: unknown): EventItem | null {
     lng: coord(ev.lng),
     imageUrl: typeof stored === 'string' ? stored : images.map((src) => webUrl(src, true)).find(Boolean) ?? '',
     category: str(ev.category),
+    ...(str(ev.subcategory) ? { subcategory: str(ev.subcategory) } : {}),
+    ...(vehicles.length > 0 ? { vehicles } : {}),
+    ...(disciplines.length > 0 ? { disciplines } : {}),
     priceText: str(ev.priceText),
     isOnline: ev.isOnline === true,
     dateOnly: ev.dateOnly === true,

@@ -3,10 +3,10 @@ import { db } from '../db.js';
 import { getSettings, Settings, tfnswKey } from '../settings.js';
 import { syncRemote } from '../share.js';
 import { deleteExpiredSessions } from '../authStore.js';
-import { CHAT_MINUTES } from '../bodyLimits.js';
 import { runRailTask } from '../sources/rail.js';
 import { runCandidatesTask } from '../sources/osm.js';
 import { importStaticGtfs, TrainFeedName } from '../feeds/trains.js';
+import { locationAiAvailable, runCandidateEnrichment } from '../locationEnrich.js';
 
 interface RemoteRow { id: string; owner_id: string; url: string }
 
@@ -50,16 +50,24 @@ tasks.register({
 tasks.register({
   name: 'housekeeping',
   label: 'Housekeeping',
-  description: 'Drop expired sessions and cached answers that have passed their date.',
+  description: 'Drop expired sessions, auth tokens, and cached answers that have passed their date.',
   schedule: '30 3 * * *',
   intervalMinutes: () => 24 * 60,
   enabled: () => true,
   run: async () => {
+    const now = new Date().toISOString();
     deleteExpiredSessions(db);
-    const { changes } = db.handle.prepare('DELETE FROM kv WHERE expires_at IS NOT NULL AND expires_at < ?').run(new Date().toISOString());
-    // Chat lives thirty minutes; the read filters on age too, so this only keeps the table small.
-    const chat = db.handle.prepare('DELETE FROM chat_messages WHERE created_at < ?').run(new Date(Date.now() - CHAT_MINUTES * 60_000).toISOString());
-    return { ok: true, message: `${changes} expired cache rows and ${chat.changes} old chat messages dropped` };
+    const { changes } = db.handle.prepare('DELETE FROM kv WHERE expires_at IS NOT NULL AND expires_at < ?').run(now);
+    const emailDropped = db.handle.prepare('DELETE FROM email_auth_tokens WHERE expires_at < ?').run(now).changes;
+    const codesDropped = db.handle.prepare('DELETE FROM oauth_codes WHERE expires_at < ?').run(now).changes;
+    const tokensDropped = db.handle
+      .prepare('DELETE FROM oauth_tokens WHERE expires_at < ?')
+      .run(now).changes;
+    const authDropped = Number(emailDropped) + Number(codesDropped) + Number(tokensDropped);
+    return {
+      ok: true,
+      message: `${changes} expired cache rows${authDropped ? `, ${authDropped} expired auth rows` : ''} dropped`,
+    };
   },
 });
 
@@ -81,6 +89,16 @@ tasks.register({
   intervalMinutes: () => 7 * 24 * 60,
   enabled: () => true,
   run: (log) => runCandidatesTask(db, areasOf(getSettings(db)), log),
+});
+
+tasks.register({
+  name: 'candidates-enrich',
+  label: 'Enrich candidate spots (AI)',
+  description: 'Score, vet, and tag OpenStreetMap candidate spots with configured System One decision and/or text models.',
+  schedule: '30 4 * * 2', // Tuesday 4:30am, after candidates refresh
+  intervalMinutes: () => 7 * 24 * 60,
+  enabled: () => locationAiAvailable(),
+  run: (log) => runCandidateEnrichment(db, log),
 });
 
 function trainsStaticTask(feed: TrainFeedName, cron: string) {

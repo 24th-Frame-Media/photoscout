@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Db } from './db.js';
 import { revokeUserGrants } from './connect.js';
-import { deleteImages } from './photos.js';
+import { revokeUserApiKeys } from './apiKeys.js';
 import { Role, SessionUser, SESSION_DAYS, handleFrom, isAdminAccount } from './auth.js';
 
 /**
@@ -101,34 +101,20 @@ export function setUserBanned(db: Db, id: string, banned: boolean): void {
     deleteUserSessions(db, id);
     db.handle.prepare('DELETE FROM calendar_tokens WHERE user_id = ?').run(id);
     revokeUserGrants(db, id);
+    revokeUserApiKeys(db, id);
   }
 }
 
-/** The account and everything of theirs that other tables hold: Kit (and its photo files), follows, community events, RSVPs and invites. */
+/** The account and everything of theirs that other tables hold: community events, RSVPs, reports, tokens. */
 export function deleteUser(db: Db, id: string): void {
   deleteUserSessions(db, id);
   db.handle.prepare('DELETE FROM calendar_tokens WHERE user_id = ?').run(id);
   revokeUserGrants(db, id);
+  revokeUserApiKeys(db, id);
   db.handle.prepare('DELETE FROM spot_suggestions WHERE user_id = ? AND resolved_at IS NULL').run(id);
-  const photos = db.handle.prepare('SELECT file, thumb FROM ride_photos WHERE owner_id = ?').all(id) as { file: string; thumb: string }[];
-  deleteImages(photos.flatMap((p) => [p.file, p.thumb]));
-  db.handle.prepare('DELETE FROM ride_photos WHERE owner_id = ?').run(id);
-  db.handle.prepare('DELETE FROM rides WHERE owner_id = ?').run(id);
-  db.handle.prepare('DELETE FROM gear WHERE owner_id = ?').run(id);
-  db.handle.prepare('DELETE FROM follows WHERE follower_id = ? OR followee_id = ?').run(id, id);
-  // Their posts, and the votes and comments on them; their own votes, comments and chat; the reports they filed. Auto-posts about their events go too.
-  db.handle.prepare("DELETE FROM posts WHERE kind IN ('event', 'rsvp') AND ref_id IN (SELECT id FROM community_events WHERE owner_id = ?)").run(id);
-  db.handle.prepare('DELETE FROM post_votes WHERE user_id = ? OR post_id IN (SELECT id FROM posts WHERE owner_id = ?)').run(id, id);
-  db.handle.prepare('DELETE FROM post_comments WHERE owner_id = ? OR post_id IN (SELECT id FROM posts WHERE owner_id = ?)').run(id, id);
-  db.handle.prepare('DELETE FROM posts WHERE owner_id = ?').run(id);
-  db.handle.prepare('DELETE FROM chat_messages WHERE owner_id = ?').run(id);
   db.handle.prepare('DELETE FROM reports WHERE reporter_id = ?').run(id);
   db.handle.prepare('DELETE FROM community_rsvps WHERE user_id = ? OR event_id IN (SELECT id FROM community_events WHERE owner_id = ?)').run(id, id);
-  // Foreign keys are not switched on, so these go by hand. An invite to one of their events has no key to follow.
   db.handle.prepare('DELETE FROM event_rsvps WHERE user_id = ?').run(id);
-  db.handle.prepare(
-    "DELETE FROM event_invites WHERE from_user = ? OR to_user = ? OR (event_kind = 'community' AND event_ref IN (SELECT id FROM community_events WHERE owner_id = ?))"
-  ).run(id, id, id);
   db.handle.prepare('DELETE FROM community_events WHERE owner_id = ?').run(id);
   db.handle.prepare('DELETE FROM users WHERE id = ?').run(id);
 }

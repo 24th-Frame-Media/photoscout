@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { placeFromText, whenFromText } from '../src/shared/textWhen.js';
+import { dateInUrl, placeFromText, whenFromText } from '../src/shared/textWhen.js';
 
 import {
   eventFromPost, facebookEventIds, instagramPost, instagramProfilePosts, postTime, socialKind, titleOf,
@@ -97,6 +97,13 @@ test('dates in the ways captions write them', (t) => {
     { startTime: '2026-10-11T22:00:00.000Z', dateOnly: false });
   // A December post about January means next January.
   assert.equal(whenFromText('Back again Jan 10th!', on(2026, 12, 20))?.startTime, on(2027, 1, 10).toISOString());
+});
+
+test('a date in the URL keeps the year the page was written for', () => {
+  const urlDay = dateInUrl('https://example.com/event/foo/2026-04-12/');
+  assert.deepEqual([urlDay?.getFullYear(), urlDay?.getMonth(), urlDay?.getDate()], [2026, 3, 12]);
+  assert.equal(dateInUrl('https://example.com/event/foo/2026-13-01/'), null);
+  assert.equal(dateInUrl('https://example.com/event/foo/'), null);
 });
 
 test('a caption that names no upcoming date is not an event', (t) => {

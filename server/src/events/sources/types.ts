@@ -1,5 +1,8 @@
 import type { LlmService, LlmStrategy } from '../llm/types.js';
 
+export type DecisionMode = 'escalate' | 'override' | 'shadow' | 'off';
+export const DECISION_MODES: readonly DecisionMode[] = ['escalate', 'override', 'shadow', 'off'];
+
 export interface Location {
   lat: number;
   lng: number;
@@ -36,6 +39,14 @@ export interface Settings {
   fbCookie: string;
   fbSearchTerms: string[];
   fbPages: string[];
+  /** Chromium DevTools endpoint the stealth Facebook reader attaches to. */
+  fbBrowserUrl: string;
+  /** Which Facebook events feed the stealth reader opens. */
+  fbSection: 'events' | 'explore' | 'search';
+  /** How many scroll steps the stealth reader takes to load cards. */
+  fbScrollSteps: number;
+  /** Use the stealth browser. Off falls back to the old plain-HTTP reader. */
+  fbUseStealth: boolean;
   webSearchTerms: string[];
   /** Search engines (duckduckgo, mojeek, bing) the web search should not use. */
   webSearchDisabledEngines: string[];
@@ -138,6 +149,16 @@ export interface Settings {
   eventRefreshIntervalMinutes: number;
   /** Events per pass. A backlog drains over several runs rather than one long one. */
   llmMaxPerRun: number;
+  /** Active ONNX front-door bundle directory name; '' auto-picks the latest valid bundle. */
+  onnxModel: string;
+  /** Lower probability threshold below which ONNX rejects confidently (0..0.5). */
+  onnxUncertainLow: number;
+  /** Upper probability threshold above which ONNX accepts is_event confidently (0.5..1). */
+  onnxUncertainHigh: number;
+  /** Minimum softmax confidence for ONNX category classification (0..1). */
+  onnxCategoryMinConf: number;
+  /** How external decision models interact with the local ONNX front-door model. */
+  decisionMode: DecisionMode;
   /**
    * Read event flyers with a vision model, filling venue, address and price
    * where the listing left them blank. Its own model and schedule: a flyer
@@ -324,6 +345,10 @@ export const DEFAULT_SETTINGS: Settings = {
   fbCookie: '',
   fbSearchTerms: [],
   fbPages: [],
+  fbBrowserUrl: '',
+  fbSection: 'events',
+  fbScrollSteps: 6,
+  fbUseStealth: true,
   webSearchTerms: [],
   webSearchDisabledEngines: [],
   eventTopics: [],
@@ -347,6 +372,11 @@ export const DEFAULT_SETTINGS: Settings = {
   llmIntervalMinutes: 60,
   eventRefreshIntervalMinutes: 360,
   llmMaxPerRun: 40,
+  onnxModel: '',
+  onnxUncertainLow: 0.30,
+  onnxUncertainHigh: 0.70,
+  onnxCategoryMinConf: 0.65,
+  decisionMode: 'escalate',
   visionEnabled: false,
   visionModel: '',
   visionIntervalMinutes: 60,
@@ -382,6 +412,30 @@ export const DEFAULT_SETTINGS: Settings = {
     crawler: true,
   },
 };
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+/** Validate and clamp ONNX front-door and decision-escalation settings to safe ranges. */
+export function sanitizeOnnxSettings(raw: Partial<Settings>): Pick<
+  Settings,
+  'onnxModel' | 'onnxUncertainLow' | 'onnxUncertainHigh' | 'onnxCategoryMinConf' | 'decisionMode'
+> {
+  const rawModel = typeof raw.onnxModel === 'string' ? raw.onnxModel.trim().slice(0, 120) : DEFAULT_SETTINGS.onnxModel;
+  const onnxModel = rawModel.includes('/') || rawModel.includes('\\') || rawModel.includes('..') ? '' : rawModel;
+  return {
+    onnxModel,
+    onnxUncertainLow: clampNumber(raw.onnxUncertainLow, 0, 0.5, DEFAULT_SETTINGS.onnxUncertainLow),
+    onnxUncertainHigh: clampNumber(raw.onnxUncertainHigh, 0.5, 1, DEFAULT_SETTINGS.onnxUncertainHigh),
+    onnxCategoryMinConf: clampNumber(raw.onnxCategoryMinConf, 0, 1, DEFAULT_SETTINGS.onnxCategoryMinConf),
+    decisionMode: (DECISION_MODES as readonly string[]).includes(String(raw.decisionMode))
+      ? (raw.decisionMode as DecisionMode)
+      : DEFAULT_SETTINGS.decisionMode,
+  };
+}
 
 export interface RawEvent {
   sourceId: string;

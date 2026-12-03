@@ -3,6 +3,7 @@ import { api, type AuroraData } from '../api.js';
 import { dayPhases, moonPhase, moonPos, PHASE_COLOR, PHASE_LABEL, phaseAt, sunPos } from '../map/sun.js';
 import { galacticCorePosition, milkyWayWindows } from '../map/galaxy.js';
 import { hhmm, useMapTime, ymd } from '../time.js';
+import { Activity, Moon, Sun, UiIcon } from './UiIcon.js';
 
 /** Date picker, Now button and a slider over the selected day with its sun phases drawn on the track. */
 export default function TimeBar({ lat, lng }: { lat: number; lng: number }) {
@@ -71,7 +72,7 @@ export default function TimeBar({ lat, lng }: { lat: number; lng: number }) {
             const [y, m, d] = e.target.value.split('-').map(Number);
             setTime(new Date(y, m - 1, d, time.getHours(), time.getMinutes()));
           }} />
-          <button className={live ? 'active' : ''} onClick={goLive} title="Follow the clock">{live ? '● Live' : 'Now'}</button>
+          <button className={live ? 'active' : ''} onClick={goLive} title="Follow the clock">{live ? <><UiIcon icon={Activity} size={14} /> Live</> : 'Now'}</button>
           <span className="timebar__time">{hhmm(time)}</span>
           <button
             type="button"
@@ -86,7 +87,7 @@ export default function TimeBar({ lat, lng }: { lat: number; lng: number }) {
         <div className="timebar__secondary">
           <span className="timebar__phase" style={{ borderColor: PHASE_COLOR[phase] }}>{PHASE_LABEL[phase]}</span>
           <span className="timebar__meta">
-            ☀ {Math.round(sun.azimuth)}° / {sun.altitude.toFixed(1)}° · ☾ {Math.round(moon.azimuth)}° / {moon.altitude.toFixed(0)}° {Math.round(moonPhase(time).fraction * 100)}%
+            <UiIcon icon={Sun} size={14} /> {Math.round(sun.azimuth)}° / {sun.altitude.toFixed(1)}° · <UiIcon icon={Moon} size={14} /> {Math.round(moon.azimuth)}° / {moon.altitude.toFixed(0)}° {Math.round(moonPhase(time).fraction * 100)}%
           </span>
           {showAurora && (
             <span className="chip" title={`Current Kp: ${aurora?.kpNow?.toFixed(1) ?? '?'}, next 24h max: ${aurora?.kpMaxNext24h?.toFixed(1) ?? '?'}`}>

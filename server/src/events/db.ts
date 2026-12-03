@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_SETTINGS, Settings } from './sources/types.js';
+import { DEFAULT_SETTINGS, sanitizeOnnxSettings, Settings } from './sources/types.js';
 
 /** Where everything this app keeps on disk lives, database and flyers alike. */
 // Its own folder inside the app's data, with its own database: the events engine
@@ -137,6 +137,8 @@ function migrate(): void {
   addColumn(cols, 'llm_vet_note', "TEXT NOT NULL DEFAULT ''");
   addColumn(cols, 'llm_vetted_at', "TEXT NOT NULL DEFAULT ''");
   addColumn(cols, 'llm_photo_score', 'REAL');
+  addColumn(cols, 'manual_vet', TEXT_COLUMN);
+  addColumn(cols, 'manual_vet_reason', TEXT_COLUMN);
 
   /**
    * One row per event already looked at, keyed by a hash of the text that was
@@ -158,7 +160,7 @@ function migrate(): void {
    * what makes clearing a field the way to go back to what was scraped.
    */
   for (const col of [
-    'edit_title', 'edit_description', 'edit_start_time', 'edit_venue_name',
+    'edit_title', 'edit_description', 'edit_start_time', 'edit_end_time', 'edit_venue_name',
     'edit_address', 'edit_category', 'edit_price_text', 'edit_image_url',
   ]) {
     addColumn(cols, col, TEXT_COLUMN);
@@ -208,6 +210,23 @@ function migrate(): void {
       read_at TEXT NOT NULL
     )
   `);
+
+  /** Always-on local CPU ONNX front-door scoring cache. */
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS event_onnx (
+      event_id TEXT PRIMARY KEY,
+      content_hash TEXT NOT NULL,
+      model TEXT NOT NULL,
+      is_event_prob REAL NOT NULL,
+      not_event_reason TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '',
+      category_conf REAL NOT NULL DEFAULT 0,
+      photo_score INTEGER NOT NULL DEFAULT 0,
+      uncertain INTEGER NOT NULL DEFAULT 0,
+      latency_ms REAL NOT NULL DEFAULT 0,
+      ran_at INTEGER NOT NULL
+    )
+  `);
 }
 migrate();
 
@@ -225,10 +244,14 @@ export function getSettings(): Settings {
   if (!raw) return { ...DEFAULT_SETTINGS };
   try {
     const parsed = JSON.parse(raw);
-    return {
+    const merged = {
       ...DEFAULT_SETTINGS,
       ...parsed,
       enabledSources: { ...DEFAULT_SETTINGS.enabledSources, ...(parsed.enabledSources ?? {}) },
+    };
+    return {
+      ...merged,
+      ...sanitizeOnnxSettings(merged),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

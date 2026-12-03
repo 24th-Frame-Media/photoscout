@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useId, useState } from 'react';
+import { Check, UiIcon } from '../components/UiIcon.js';
 import { pluginsApi, type PluginSettingField, type PluginSettings, type PluginStatus } from './pluginsApi.js';
 import { changedSettings, draftFor, type DraftValue, type SettingsEdits } from './pluginsFormat.js';
 
@@ -43,7 +44,7 @@ export default function PluginSettingsForm({ plugin }: { plugin: PluginStatus })
   }, [plugin.id]);
 
   if (loadError) return <p className="status-line error" role="alert">{loadError}</p>;
-  if (!loaded) return <p className="hint">Loading settings…</p>;
+  if (!loaded) return <p className="hint">Loading settings</p>;
 
   const edits: SettingsEdits = { values, secretTyped: typed, secretRemoved: removed, current: loaded.values };
   const { payload, errors } = changedSettings(fields, edits);
@@ -98,7 +99,7 @@ export default function PluginSettingsForm({ plugin }: { plugin: PluginStatus })
           {saving ? 'Saving…' : 'Save settings'}
         </button>
         <span className="note">
-          {saveError ? <span className="status-line error" role="alert">{saveError}</span> : saved ? '✓ Saved' : dirty ? 'Unsaved changes.' : ''}
+          {saveError ? <span className="status-line error" role="alert">{saveError}</span> : saved ? <><UiIcon icon={Check} size={14} /> Saved</> : dirty ? 'Unsaved changes.' : ''}
         </span>
       </div>
     </form>

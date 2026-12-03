@@ -29,23 +29,31 @@ export const EVENT_TOPICS: EventTopic[] = [
     key: 'motorsport',
     category: 'Motorsport',
     hints: [
-      'v8', 'supercars', 'sprint', 'circuit', 'grand prix', 'raceway', 'go kart', 'karting', 'burnout', 'drag racing', 'speedway',
-      'rally', 'dragway', 'time attack', 'superbike', 'motocross', 'speedway racing', 'bathurst 1000',
+      'v8', 'supercars', 'sprint', 'supersprint', 'circuit', 'circuit racing', 'grand prix', 'raceway', 'motorsport park',
+      'go kart', 'karting', 'superkart', 'burnout', 'skid pan', 'drag racing', 'dragway', 'drag strip', 'roll racing',
+      'speedway', 'sprintcar', 'dirt track', 'rally', 'tarmac rally', 'gravel rally', 'rallysprint', 'rallycross',
+      'time attack', 'superlap', 'test and tune', 'happy laps', 'drift', 'drifting', 'drift practice', 'matsuri',
+      'superbike', 'motocross', 'supercross', 'enduro', 'endurocross', 'supermoto', 'flat track',
+      'khanacross', 'autocross', 'gymkhana', 'rock crawling', 'off-road racing', 'tractor pull', 'bathurst 1000',
     ],
     label: '🏁 Motorsport',
-    terms: ['motorsport', 'race meeting', 'track day', 'drift day', 'hillclimb', 'motorkhana'],
+    terms: [
+      'motorsport', 'race meeting', 'track day', 'drift day', 'hillclimb', 'motorkhana',
+      'rally', 'time attack', 'drag racing', 'speedway', 'motocross', 'karting',
+    ],
   },
   {
     key: 'cars',
     category: 'Cars & bikes',
     hints: [
-      'classic car', 'hot rod', 'motorbike', 'motorcycle', 'ute muster', 'auto', 'v-twin',
-      'harley', 'cars and coffee', 'cruise', 'car club', 'holden', 'falcon', 'mustang',
-      'car and bike show', 'car & bike show', 'bike show', 'car show', 'truck show', 'ute show',
-      "show 'n' shine", 'show & shine', 'car meet', 'bike meet', 'car rally',
+      'classic car', 'hot rod', 'rat rod', 'street machine', 'muscle car', 'jdm', '4x4', '4wd', 'overlander',
+      'motorbike', 'motorcycle', 'cafe racer', 'dirt bike', 'adventure bike', 'ute muster', 'auto', 'v-twin',
+      'harley', 'cars and coffee', 'bikes and coffee', 'cruise', 'cruise-in', 'car club', 'holden', 'falcon', 'mustang',
+      'car and bike show', 'car & bike show', 'bike show', 'car show', 'truck show', 'ute show', 'concours',
+      "show 'n' shine", 'show & shine', 'car meet', 'bike meet', 'car rally', 'poker run', 'toy run',
     ],
     label: '🚗 Cars & bikes',
-    terms: ['car show', 'car meet', 'cruise night', 'swap meet', 'motorcycle rally', 'bike run', 'show and shine'],
+    terms: ['car show', 'car meet', 'cars and coffee', 'cruise night', 'swap meet', 'motorcycle rally', 'bike run', 'show and shine', '4x4 meet'],
   },
   {
     key: 'music',
@@ -229,8 +237,11 @@ const VENUE_MOTORSPORT_REGEX = /\b(circuit|raceway|speedway|dragway|motorsport p
 // through this gate. Car-specific terms only.
 const AUTO_ANCHORS = [
   'car', 'cars', 'bike', 'bikes', 'motorcycle', 'motorbike', 'vehicle', 'auto',
-  'ute', 'harley', 'truck', '4x4', 'hot rod', 'cruiz',
-  'raceway', 'speedway', 'motorsport', 'kart', 'drift', 'rally', 'circuit', 'dragway', 'bathurst 1000',
+  'ute', 'harley', 'truck', '4x4', '4wd', 'off-road', 'offroad', 'hot rod', 'muscle car', 'jdm', 'cruiz',
+  'raceway', 'speedway', 'motorsport', 'kart', 'karting', 'drift', 'drifting', 'matsuri',
+  'rally', 'rallysprint', 'targa', 'hillclimb', 'motorkhana', 'khanacross', 'autocross', 'gymkhana',
+  'time attack', 'supersprint', 'track day', 'roll racing', 'motocross', 'enduro', 'supermoto', 'sprintcar',
+  'circuit', 'dragway', 'drag strip', 'skid pan', 'burnout', 'bathurst 1000',
   'show and shine', "show 'n' shine", 'show & shine', 'cars and coffee', 'swap meet',
 ];
 

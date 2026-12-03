@@ -4,6 +4,7 @@ import type { EventItem, RsvpAttendee, RsvpStatus, User } from '../api.js';
 import { api } from '../api.js';
 import type { OnRsvp } from '../useEvents.js';
 import { MAX_AVATARS, moreAttendees, myRsvpOf, nextRsvp, rsvpOptions, withMe } from '../rsvp.js';
+import { Check, Plus, Star, UiIcon } from './UiIcon.js';
 
 const LABEL: Record<RsvpStatus, string> = { going: 'Going', interested: 'Interested' };
 
@@ -61,7 +62,7 @@ export function RsvpButtons({ ev, onRsvp, compact = false }: { ev: EventItem; on
               onClick={() => void press(status)}
               title={on ? `You are ${status === 'going' ? 'going' : 'interested'}. Press to undo.` : status === 'going' ? 'Say you are going' : 'Say you are interested'}
             >
-              <span aria-hidden="true">{on ? '✓' : status === 'going' ? '+' : '☆'}</span> {LABEL[status]}
+              <span aria-hidden="true"><UiIcon icon={on ? Check : status === 'going' ? Plus : Star} size={14} /></span> {LABEL[status]}
               {(!compact || count > 0) && <span className="rsvp__count" aria-label={`${count} ${status}`}>{count}</span>}
             </button>
           );
@@ -134,12 +135,12 @@ export function RsvpSection({ ev, user, onRsvp }: { ev: EventItem; user?: User |
       <RsvpButtons ev={ev} onRsvp={answer} />
       {!onRsvp && (
         <p className="rsvp__signin">
-          {counts ? '' : 'Nobody has said yet. '}
+          {counts ? '' : 'No responses. '}
           <Link to="/login">Sign in to RSVP</Link>
         </p>
       )}
       <Attendees people={shown} going={ev.going ?? 0} />
-      {answer && !counts && shown.length === 0 && <p className="hint">Nobody has answered yet. Be the first.</p>}
+      {answer && !counts && shown.length === 0 && <p className="hint">No responses. Be the first.</p>}
     </section>
   );
 }

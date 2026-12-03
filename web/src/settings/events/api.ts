@@ -1,7 +1,7 @@
 import { activityFetch as fetch } from '../../activity.js';
 import type {
-  AdminEvent, CrawlerFind, CrawlerPageRow, CrawlerStatus, CrawlPageReport, DensityArea, DensityGrid, DensityStatus, EventEdit, EventTopic, GeocodeResult,
-  IcalPreview, LlmQueueResponse, LlmStatus, LogEntry, NotifyStatus, PhotoConditions, Settings, StatusResponse, TaskStatus, VenueHistory, VenueReading, VersionInfo,
+  AdminEvent, CrawlerFind, CrawlerPageRow, CrawlerStatus, CrawlPageReport, DecisionTestResponse, DensityArea, DensityGrid, DensityStatus, EventEdit, EventTopic, GeocodeResult,
+  IcalPreview, LlmQueueResponse, LlmStatus, LogEntry, NotifyStatus, OnnxDatasetStats, OnnxExportResponse, OnnxModelsResponse, OnnxRunResponse, PhotoConditions, ReviewDecision, Settings, StatusResponse, TaskStatus, VenueHistory, VenueReading, VersionInfo,
 } from './types.js';
 
 export * from './types.js';
@@ -50,7 +50,7 @@ export const api = {
   status: (signal?: AbortSignal) => call<StatusResponse>('/status', 'GET', undefined, signal),
   settings: () => call<Settings>('/settings'),
   saveSettings: (s: Partial<Settings>) => call<Settings>('/settings', 'PUT', s),
-  topics: () => call<{ topics: EventTopic[]; categories?: string[] }>('/topics'),
+  topics: () => call<{ topics: EventTopic[]; categories?: string[]; categoryTree?: Record<string, string[]> }>('/topics'),
   geocode: (q: string) => call<GeocodeResult[]>(`/geocode?q=${encodeURIComponent(q)}`),
   refresh: () => call<StatusResponse>('/refresh', 'POST', {}),
   version: () => call<VersionInfo>('/version'),
@@ -65,6 +65,40 @@ export const api = {
   notifyLooks: (id: string) => call<Ok>('/notify/looks', 'POST', { id }),
   notifyTest: (id: string) => call<Ok>('/notify/test', 'POST', { id }),
   llmStatus: () => call<LlmStatus>('/llm/status'),
+  onnxModels: () => call<OnnxModelsResponse>('/onnx/models'),
+  onnxDataset: () => call<OnnxDatasetStats>('/onnx/dataset'),
+  onnxExport: (bootstrapNegatives = false) =>
+    callLenient<OnnxExportResponse>('/onnx/export', { bootstrapNegatives }, { ok: false }),
+  onnxReload: () =>
+    callLenient<{ ok: boolean; activeModel?: string | null; loadedModel?: string | null; message?: string; error?: string }>('/onnx/reload', {}, { ok: false }),
+  onnxRun: (force = false) =>
+    callLenient<OnnxRunResponse>('/onnx/run', { force }, { ok: false }),
+  llmDecideTest: (
+    opts?:
+      | string
+      | {
+          serviceId?: string;
+          state?: { title: string; venue?: string; address?: string; source?: string; description?: string };
+          includeOnnx?: boolean;
+        },
+  ) => {
+    const payload =
+      typeof opts === 'string'
+        ? { sample: true, ...(opts ? { serviceId: opts } : {}) }
+        : opts?.state
+          ? {
+              sample: false,
+              state: opts.state,
+              ...(opts.serviceId ? { serviceId: opts.serviceId } : {}),
+              ...(opts.includeOnnx !== undefined ? { includeOnnx: opts.includeOnnx } : {}),
+            }
+          : {
+              sample: true,
+              ...(opts?.serviceId ? { serviceId: opts.serviceId } : {}),
+              ...(opts?.includeOnnx !== undefined ? { includeOnnx: opts.includeOnnx } : {}),
+            };
+    return callLenient<DecisionTestResponse>('/llm/decide', payload, { ok: false });
+  },
   llmQueue: (status = 'all', limit = 100) => call<LlmQueueResponse>(`/llm/queue?status=${encodeURIComponent(status)}&limit=${limit}`),
   llmReset: () => call<{ cleared: number }>('/llm/reset', 'POST', {}),
   visionReset: () => call<{ cleared: number }>('/vision/reset', 'POST', {}),
@@ -84,8 +118,14 @@ export const api = {
   photo: () => call<PhotoConditions>('/photo'),
   // The whole upcoming list as the engine has it, hidden events included (the public list leaves them out).
   events: () => call<AdminEvent[]>('/events'),
+  reviewEvents: (archived = false, limit = 500) =>
+    call<AdminEvent[]>(`/events?includeRaw=1&limit=${limit}${archived ? '&archived=1' : ''}`),
   event: (group: string) => call<AdminEvent>(`/events/${encodeURIComponent(group)}`),
   editEvent: (group: string, patch: EventEdit) => call<{ updated: string[]; event: AdminEvent }>(`/events/${encodeURIComponent(group)}`, 'PATCH', patch),
+  reviewEvent: (group: string, decision: ReviewDecision, reason = '') =>
+    call<{ ok: boolean; event: AdminEvent }>(`/events/${encodeURIComponent(group)}/review`, 'POST', { decision, reason }),
+  revetEvent: (group: string) =>
+    call<{ ok: boolean; cleared: number; event: AdminEvent | null }>(`/events/${encodeURIComponent(group)}/revet`, 'POST', {}),
   mergeEvents: (groups: string[], parent?: string) => call<{ group: string; merged: number }>('/merge', 'POST', { groups, parent }),
   unmergeEvent: (group: string) => call<{ split: number }>(`/unmerge/${encodeURIComponent(group)}`, 'POST', {}),
   setEventParent: (group: string, id: number) => call<{ event: AdminEvent | null }>(`/events/${encodeURIComponent(group)}/parent`, 'POST', { id }),

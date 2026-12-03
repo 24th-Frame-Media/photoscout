@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { api, Photo, Spot } from '../api.js';
 import { prepareUpload, readExif, PhotoMeta } from '../photos.js';
 import { haversineKm } from '../map/geo.js';
+import { UiIcon, X } from './UiIcon.js';
 
 export function Lightbox({ photos, index, onClose }: { photos: Photo[]; index: number; onClose: () => void }) {
   const [i, setI] = useState(index);
@@ -30,7 +31,7 @@ export function Lightbox({ photos, index, onClose }: { photos: Photo[]; index: n
         <button className="lightbox__nav lightbox__nav--prev" onClick={(e) => { e.stopPropagation(); setI((i - 1 + photos.length) % photos.length); }}>‹</button>
         <button className="lightbox__nav lightbox__nav--next" onClick={(e) => { e.stopPropagation(); setI((i + 1) % photos.length); }}>›</button>
       </>}
-      <button className="lightbox__close" onClick={onClose}>✕</button>
+      <button className="lightbox__close" onClick={onClose} aria-label="Close"><UiIcon icon={X} size={16} /></button>
     </div>,
     document.body,
   );
@@ -77,7 +78,7 @@ export default function Photos({ spot, canEdit, onMoveSpot, onCreateSpotAt }: {
     setError('');
     try {
       for (const [n, p] of pending.entries()) {
-        setBusy(`Uploading ${n + 1}/${pending.length}…`);
+        setBusy(`Uploading ${n + 1}/${pending.length}`);
         const prepared = await prepareUpload(p.file);
         await api.uploadPhoto(to.id, prepared.photo, prepared.thumb, {
           kind: p.kind, caption: p.caption, takenAt: p.meta.takenAt?.toISOString(), focalLength: p.meta.focalLength, w: prepared.w, h: prepared.h,
@@ -103,7 +104,7 @@ export default function Photos({ spot, canEdit, onMoveSpot, onCreateSpotAt }: {
 
   return (
     <div className="photos">
-      {photos.length === 0 && !canEdit && <p className="hint">No photos yet.</p>}
+      {photos.length === 0 && !canEdit && <p className="hint">No photos.</p>}
       <div className="photos__grid">
         {photos.map((p, i) => (
           <figure key={p.id} className="photos__item">
@@ -111,11 +112,11 @@ export default function Photos({ spot, canEdit, onMoveSpot, onCreateSpotAt }: {
             {canEdit ? (
               <>
                 <input className="photos__caption" defaultValue={p.caption} placeholder="Caption" onBlur={(e) => void saveCaption(p, e.target.value)} />
-                <button className="photos__remove" title="Delete photo" onClick={async () => {
+                <button className="photos__remove" title="Delete photo" aria-label="Delete photo" onClick={async () => {
                   if (!confirm('Delete this photo?')) return;
                   await api.deletePhoto(p.id);
                   void load();
-                }}>✕</button>
+                }}><UiIcon icon={X} size={14} /></button>
               </>
             ) : p.caption && <figcaption>{p.caption}</figcaption>}
           </figure>

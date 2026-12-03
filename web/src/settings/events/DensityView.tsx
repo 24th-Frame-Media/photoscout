@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Flame, UiIcon } from '../../components/UiIcon.js';
 import { api, DensityArea, DensityGrid } from './api.js';
 import { busyColour } from './BusyChart.js';
 import { isNotSetUp, SetUpNotice } from './shared.js';
@@ -55,7 +56,7 @@ export default function DensityView() {
   if (notSetUp) return <SetUpNotice />;
   return (
     <section>
-      <h2>🔥 Busy map</h2>
+      <h2><UiIcon icon={Flame} size={18} /> Busy map</h2>
       <p className="hint">The busiest places in an area from the venue sampler. Open any row on the map.</p>
       <div className="places__bar">
         {areas.length > 1 && (
@@ -72,7 +73,7 @@ export default function DensityView() {
         </select>
       </div>
       {message && <p className="hint">{message}</p>}
-      {!grid && !message && <p className="hint">Loading…</p>}
+      {!grid && !message && <p className="hint">Loading</p>}
       {grid && (
         <>
           <p className="hint">{grid.metadata.area}: {grid.metadata.label}, {grid.metadata.observations.toLocaleString()} observations.</p>

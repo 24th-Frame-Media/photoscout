@@ -3,8 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { WebSocket } from 'ws';
-import type { RealtimeOptions } from '../src/realtime.js';
 
 export interface Reply { status: number; headers: Headers; json: any; text: string }
 export type Client = ((method: string, url: string, body?: unknown, headers?: Record<string, string>) => Promise<Reply>) & {
@@ -56,7 +54,7 @@ function fakeProviders(): void {
  * rules, so the harness starts it with PUBLIC_READS on. A test of the
  * instance's own access mode passes `PUBLIC_READS: ''` to leave it unset.
  */
-export async function startApp(env: Record<string, string> = {}, realtime: RealtimeOptions = {}) {
+export async function startApp(env: Record<string, string> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'photoscout-http-'));
   Object.assign(process.env, {
     DATA_DIR: dir,
@@ -68,7 +66,6 @@ export async function startApp(env: Record<string, string> = {}, realtime: Realt
   }, env);
   fakeProviders();
   const { app } = await import('../src/app.js');
-  const { attachRealtime } = await import('../src/realtime.js');
   // The OS can hand out a port fetch refuses outright ("bad port"); take another.
   let server: ReturnType<typeof app.listen>, base: string;
   for (;;) {
@@ -120,26 +117,9 @@ export async function startApp(env: Record<string, string> = {}, realtime: Realt
     return as('GET', `/api/auth/${provider}/callback?code=${code}&state=${encodeURIComponent(state)}`);
   }
 
-  // The WebSocket endpoint, on the same server, as index.ts mounts it. Options let a test shorten the heartbeat.
-  const stopRealtime = attachRealtime(server, realtime);
-
-  /**
-   * A WebSocket as a browser tab would open one: the client's cookies and this site's Origin, either of
-   * which a test can replace (or leave out with `null`).
-   */
-  function socket(as?: Client, opts: { origin?: string | null; cookie?: string | null; autoPong?: boolean } = {}): WebSocket {
-    const headers: Record<string, string> = {};
-    const origin = opts.origin === undefined ? 'https://photoscout.test' : opts.origin;
-    if (origin !== null) headers.Origin = origin;
-    const cookie = opts.cookie === undefined ? (as && as.jar.size ? [...as.jar].map(([k, v]) => `${k}=${v}`).join('; ') : null) : opts.cookie;
-    if (cookie) headers.Cookie = cookie;
-    return new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers, autoPong: opts.autoPong ?? true });
-  }
-
   async function close() {
-    stopRealtime();
     server.close();
     await once(server, 'close');
   }
-  return { base, client, signIn, socket, close, dataDir: dir };
+  return { base, client, signIn, close, dataDir: dir };
 }

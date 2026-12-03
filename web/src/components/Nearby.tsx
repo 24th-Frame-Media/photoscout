@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, CommonsResponse, NearbyResult, Spot, TrainPass } from '../api.js';
 import { hhmm } from '../time.js';
+import { UiIcon, Users } from './UiIcon.js';
 
 /** Phase 3 "Nearby": Event Scout events and crowd, next trains passing, and Commons inspiration. */
 export default function Nearby({ spot }: { spot: Spot }) {
@@ -22,7 +23,7 @@ export default function Nearby({ spot }: { spot: Spot }) {
         <>
           {nearby.crowd && (
             <p className="hint">
-              👥 {nearby.crowd.venue}: {nearby.crowd.live ?? '—'} now vs {nearby.crowd.typical ?? '—'} typical
+              <UiIcon icon={Users} size={14} /> {nearby.crowd.venue}: {nearby.crowd.live ?? '—'} now vs {nearby.crowd.typical ?? '—'} typical
               {nearby.crowd.bestWindow ? ` · best window ${nearby.crowd.bestWindow}` : ''}
             </p>
           )}

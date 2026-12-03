@@ -58,6 +58,9 @@ export interface Cullable {
   /** When it is listed as being on, for checking against a date its own title names. */
   startTime?: string;
   endTime?: string | null;
+  /** Admin override: 'approved' publishes despite AI/area rules; 'rejected' hides with reason. */
+  manualVet?: '' | 'approved' | 'rejected';
+  manualVetReason?: string;
 }
 
 /**
@@ -114,6 +117,29 @@ const SITE_SECTIONS = new Set([
 /** A title that ends in a kind of ticket rather than naming an event. */
 const TICKET_TYPE = /(^|[:|–—-]\s*|\s)(general admission|(un)?reserved grandstand|grandstand reserved|paddock pass|pit lane walk|trackside parking|(un)?reserved upgrade|unreserved)$/i;
 
+const NON_ENGLISH_PATH_PREFIX =
+  /^\/(de|fr|es|it|ja|jp|ko|kr|zh(?:-(?:cn|tw|hans|hant))?|cn|tw|hk|pt(?:-br)?|ru|ar|nl|sv|no|da|fi|pl|tr|vi|th|id|ms|hi|he|el|cs|hu|ro|uk)(?:\/|$)/i;
+
+/** Country-targeted English mirrors of tourism sites: visitnsw.com/my/…, /sg/…, /us/… etc. */
+const COUNTRY_MIRROR_PATH = /^\/(my|sg|us|nz|in)\/(destinations|events)(?:\/|$)/i;
+
+function isNonEnglishLocaleUrl(raw: string): boolean {
+  try {
+    const u = raw.startsWith('/') ? new URL(raw, 'https://example.invalid') : new URL(raw);
+    if (NON_ENGLISH_PATH_PREFIX.test(u.pathname) || COUNTRY_MIRROR_PATH.test(u.pathname)) return true;
+    for (const [k, v] of u.searchParams) {
+      const key = k.toLowerCase();
+      if (key === 'lang' || key === 'locale') {
+        const val = v.trim().toLowerCase();
+        if (val && !val.startsWith('en')) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Rule-based detection of non-event listings.
  *
@@ -141,6 +167,9 @@ export function detectNotAnEvent(title?: string, description?: string, url?: str
     'terms', 'terms and conditions', 'privacy policy', 'privacy',
   ];
   if (exactNonEvent.includes(tLc)) return 'Site information page';
+
+  // Localized non-English mirror URLs (e.g. /de/, /ja/, /zh-hans/, ?lang=fr)
+  if (url && isNonEnglishLocaleUrl(url)) return 'localized mirror page';
 
   // Site information & contact pages — URL path segments
   if (url) {
@@ -174,6 +203,37 @@ export function detectNotAnEvent(title?: string, description?: string, url?: str
   if (/^(events?|event calendar|events calendar|calendar|what'?s on|upcoming events)(\s*[|–—-]|$)/i.test(t)) {
     return 'Events index page, not an event';
   }
+  // "1 event found." / "12 events found." is a calendar or venue page telling
+  // you how many listings it holds, never an event's own blurb.
+  if (/^\s*\d+\s+events?\s+found\./i.test(description ?? '')) {
+    return 'Calendar page, not an event';
+  }
+  // A newspaper's digital edition, not something to go to.
+  if (/^today[’']?s paper\b/i.test(t)) return 'Newspaper page, not an event';
+  // "What's On Near Bathurst NSW – Events & Tickets", "What’s On in Bathurst | …"
+  if (/^what[’']?s on\b/i.test(t)) return 'Events index page, not an event';
+  // Ticket-marketplace category and area pages: "Music Events – Tickets & What's On".
+  if (/(?:tickets?\s*&\s*what[’']?s on|what[’']?s on\s*&\s*tickets?)\s*$/i.test(t)) {
+    return 'Events index page, not an event';
+  }
+  if (/\bevents?\s*&\s*tickets?\b/i.test(t)) return 'Events index page, not an event';
+
+  // A listing path rather than one listing. `/events/<slug>` stays an event.
+  if (url) {
+    try {
+      const path = new URL(url).pathname;
+      if (/\/events\/(near|in|categor(?:y|ies)|map|photo|search|calendar|list|archives?|series|tags?|whats-on)(\/|$)/i.test(path)) {
+        return 'Events index page, not an event';
+      }
+      // A venue's own page is a place, not a listing on at it.
+      if (/\/venues?\//i.test(path)) return 'Venue page, not an event';
+      // A series archive ("every date of this event") is a page about events.
+      if (/^\/(series|event-series|archives?)\//i.test(path)) return 'Events index page, not an event';
+      if (/\/events\/?$/i.test(path) && /\b(events?|what[’']?s on|calendar)\b/i.test(t)) {
+        return 'Events index page, not an event';
+      }
+    } catch { /* invalid URL, skip */ }
+  }
 
   // A section of an event's own site, read as an event of its own:
   // "Gold Coast 500 | Plan Your Visit | Supercars". The first segment is the
@@ -197,7 +257,7 @@ export function detectNotAnEvent(title?: string, description?: string, url?: str
   }
 
   // Standalone navigation-only section titles
-  const navSections = ['stallholders', 'sponsors', 'volunteers', 'officials', 'marshals'];
+  const navSections = ['stallholders', 'sponsors', 'volunteers', 'officials', 'marshals', 'kids & teens', 'kids and teens'];
   if (navSections.includes(tLc)) return 'Site navigation section, not an event';
 
   // News articles / race recaps identified by URL path + title keywords
@@ -242,6 +302,10 @@ export function cullReason(
   rules: CullRules,
   positionsOf: (name: string) => { lat: number; lng: number }[] = () => []
 ): string | null {
+  if (ev.manualVet === 'rejected') {
+    return ev.manualVetReason ? `Rejected by admin: ${ev.manualVetReason}` : 'Rejected by admin';
+  }
+  if (ev.manualVet === 'approved') return null;
   if (ev.starred) return null;
   if (ev.sources.some((s) => s.source === 'manual')) return null;
   const nonEventReason = detectNotAnEvent(ev.title, ev.description, ev.sources[0]?.url);
@@ -407,21 +471,70 @@ export const VET_WAIT_MS = 6 * 3600_000;
  * with posts about it is an event. Turned down only when every member it read
  * was turned down. Pending while none has been read and the wait is not up.
  */
+export interface VettingMember {
+  llm_vet_note: string;
+  llm_vetted_at: string;
+  enrichment_failed?: boolean;
+  onnx_is_event_prob?: number | null;
+  onnx_not_event_reason?: string | null;
+  onnx_uncertain?: number | null;
+  onnx_ran_at?: number | null;
+}
+
+function effectiveVetNote(m: VettingMember): string {
+  if (m.llm_vetted_at) return m.llm_vet_note;
+  if (m.onnx_is_event_prob != null && m.onnx_is_event_prob < 0.5) {
+    return m.onnx_not_event_reason || 'not an event';
+  }
+  return '';
+}
+
+function effectiveVettedAt(m: VettingMember, fallback: string): string {
+  if (m.llm_vetted_at) return m.llm_vetted_at;
+  if (m.onnx_ran_at != null) return new Date(m.onnx_ran_at).toISOString();
+  return fallback;
+}
+
 export function vetting(
-  members: { llm_vet_note: string; llm_vetted_at: string; enrichment_failed?: boolean }[],
+  members: VettingMember[],
   firstSeenAt: string | null,
   on: boolean,
   now = Date.now()
 ): { notEvent: string; pending: boolean; shownAt: string | null; unvetted: boolean } {
-  if (!on || !firstSeenAt) return { notEvent: '', pending: false, shownAt: firstSeenAt, unvetted: false };
-  const read = members.filter((m) => m.llm_vetted_at || m.enrichment_failed);
-  const yes = read.filter((m) => !m.llm_vet_note).map((m) => m.llm_vetted_at || firstSeenAt).sort()[0];
+  if (!on || !firstSeenAt) {
+    const anyAccepted = members.some(
+      (m) =>
+        (Boolean(m.llm_vetted_at) && !m.llm_vet_note) ||
+        (!m.llm_vetted_at && m.onnx_is_event_prob != null && m.onnx_is_event_prob >= 0.5)
+    );
+    const onnxRejected = members.find(
+      (m) => !m.llm_vetted_at && m.onnx_is_event_prob != null && m.onnx_is_event_prob < 0.5
+    );
+    return {
+      notEvent: !anyAccepted && onnxRejected ? (onnxRejected.onnx_not_event_reason || 'not an event') : '',
+      pending: false,
+      shownAt: firstSeenAt,
+      unvetted: false,
+    };
+  }
+
+  const read = members.filter(
+    (m) =>
+      Boolean(m.llm_vetted_at) ||
+      Boolean(m.enrichment_failed) ||
+      (!m.llm_vetted_at && m.onnx_is_event_prob != null && (m.onnx_is_event_prob < 0.5 || m.onnx_uncertain !== 1))
+  );
+  const yes = read
+    .filter((m) => !effectiveVetNote(m))
+    .map((m) => effectiveVettedAt(m, firstSeenAt))
+    .sort()[0];
   const giveUp = new Date(Date.parse(firstSeenAt) + VET_WAIT_MS).toISOString();
   // Never before it was found, never after the wait ran out: an old event the
   // model gets round to today is not new today.
   const shownAt = [firstSeenAt, [yes ?? giveUp, giveUp].sort()[0]].sort()[1];
+  const firstNoNote = read.map(effectiveVetNote).find(Boolean) ?? '';
   return {
-    notEvent: read.length > 0 && !yes ? read[0].llm_vet_note : '',
+    notEvent: read.length > 0 && !yes ? firstNoNote : '',
     pending: read.length === 0 && now < Date.parse(giveUp),
     shownAt,
     unvetted: !yes,

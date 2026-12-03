@@ -6,12 +6,14 @@ import { alignments, Alignment, goodNow } from '../map/sun.js';
 import { hhmm } from '../time.js';
 import DayStrip from './DayStrip.js';
 import { GoodTimesChips } from './GoodTimesEditor.js';
+import LocationAiCard from './LocationAiCard.js';
 import Photos from './Photos.js';
 import Nearby from './Nearby.js';
+import { AlertTriangle, Moon, Sun, UiIcon } from './UiIcon.js';
 
 export function formatAlignment(a: Alignment) {
   const day = a.start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
-  return `${a.body === 'sun' ? '☀ Sun' : '☾ Moon'} ${day} ${hhmm(a.start)}–${hhmm(a.end)} · ${Math.round(a.azimuth)}°`;
+  return `${a.body === 'sun' ? 'Sun' : 'Moon'} ${day} ${hhmm(a.start)}–${hhmm(a.end)} · ${Math.round(a.azimuth)}°`;
 }
 
 function fireIncidentPoint(geom: GeoJSON.Geometry): [number, number] | null {
@@ -27,7 +29,7 @@ function fireIncidentPoint(geom: GeoJSON.Geometry): [number, number] | null {
 
 const ADVICE_OR_ABOVE = new Set(['Advice', 'Watch and Act', 'Emergency Warning', 'Emergency']);
 
-export default function SpotPanel({ spot, place, time, fires = [], canEdit, onEdit, onDelete, onMove, onCreateSpotAt }: {
+export default function SpotPanel({ spot, place, time, fires = [], canEdit, onEdit, onDelete, onMove, onCreateSpotAt, onReload }: {
   spot: Spot;
   place: Place | undefined;
   time: Date;
@@ -37,6 +39,7 @@ export default function SpotPanel({ spot, place, time, fires = [], canEdit, onEd
   onDelete: () => void;
   onMove: (lat: number, lng: number) => void;
   onCreateSpotAt: (lat: number, lng: number) => Promise<Spot>;
+  onReload?: () => Promise<void> | void;
 }) {
   const next = useMemo(() => alignments(spot, time, 365, 3), [spot, time]); // cached per day, so cheap to redo
   const good = goodNow(spot, time);
@@ -60,7 +63,7 @@ export default function SpotPanel({ spot, place, time, fires = [], canEdit, onEd
       <h2>{spot.name} {good && <span className="badge-good">Good now</span>}</h2>
       {nearbyFire && (
         <p className="status-line error" role="alert">
-          ⚠️ RFS {nearbyFire.incident.category}: {nearbyFire.incident.title} ({nearbyFire.km.toFixed(1)} km away)
+          <UiIcon icon={AlertTriangle} size={14} /> RFS {nearbyFire.incident.category}: {nearbyFire.incident.title} ({nearbyFire.km.toFixed(1)} km away)
         </p>
       )}
       <p className="hint">
@@ -68,8 +71,10 @@ export default function SpotPanel({ spot, place, time, fires = [], canEdit, onEd
         {spot.facingDeg != null ? `Facing ${Math.round(spot.facingDeg)}° (${spot.fovDeg ?? 60}° FOV)` : 'No facing set'} · {spot.visibility}
       </p>
       {spot.notes && <p className="panel__notes">{spot.notes}</p>}
-      <p className="hint"><Link to={`/drive?to=${spot.lat},${spot.lng}`}>Drive there</Link></p>
+      <p className="hint"><Link to={`/plan?spot=${spot.id}`}>Plan a shoot</Link></p>
       {spot.tags.length > 0 && <div className="chiprow">{spot.tags.map((t) => <span key={t} className="chip">#{t}</span>)}</div>}
+
+      <LocationAiCard kind="spot" id={spot.id} initial={spot.aiEnrichment} canApply={canEdit} onApplied={onReload} />
 
       <h4>Photos</h4>
       <Photos spot={spot} canEdit={canEdit} onMoveSpot={onMove} onCreateSpotAt={onCreateSpotAt} />
@@ -83,7 +88,7 @@ export default function SpotPanel({ spot, place, time, fires = [], canEdit, onEd
       <h4>Next alignments</h4>
       {spot.facingDeg == null ? <p className="hint">Set a facing to find sun and moon alignments.</p>
         : next.length === 0 ? <p className="hint">No sun or moon on this bearing within a year.</p>
-        : <ul className="plainlist">{next.map((a) => <li key={a.start.getTime() + a.body}>{formatAlignment(a)}</li>)}</ul>}
+        : <ul className="plainlist">{next.map((a) => <li key={a.start.getTime() + a.body}><UiIcon icon={a.body === 'sun' ? Sun : Moon} size={14} /> {formatAlignment(a)}</li>)}</ul>}
 
       <h4>Nearby</h4>
       <Nearby spot={spot} />

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Days, GoodTimes, Phase } from '../api.js';
 import { PHASE_LABEL, PHASES } from '../map/sun.js';
+import { Ticket, UiIcon, X } from './UiIcon.js';
 
 export const CONDITIONS = ['clear', 'fog', 'overcast', 'storm', 'snow', 'after rain', 'full moon', 'new moon'];
 export const MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
@@ -55,7 +56,7 @@ export default function GoodTimesEditor({ value, onChange }: { value: GoodTimes;
       <label className="gt__label">Event keywords</label>
       <div className="chiprow">
         {value.eventKeywords.map((k) => (
-          <button type="button" key={k} className="chip active" title="Remove" onClick={() => set({ eventKeywords: value.eventKeywords.filter((x) => x !== k) })}>{k} ✕</button>
+          <button type="button" key={k} className="chip active" title="Remove" aria-label={`Remove ${k}`} onClick={() => set({ eventKeywords: value.eventKeywords.filter((x) => x !== k) })}>{k} <UiIcon icon={X} size={14} /></button>
         ))}
       </div>
       <div className="feedrow mt-6">
@@ -79,12 +80,16 @@ export function GoodTimesChips({ value }: { value: GoodTimes }) {
     ...(value.months.length ? [value.months.map((m) => MONTH_NAMES[m - 1]).join(' ')] : []),
     ...(value.days !== 'any' ? [value.days] : []),
     ...value.conditions,
-    ...value.eventKeywords.map((k) => `🎟 ${k}`),
   ];
-  if (!chips.length && !value.avoid && !value.notes) return <p className="hint">No good times set.</p>;
+  if (!chips.length && !value.eventKeywords.length && !value.avoid && !value.notes) return <p className="hint">No good times set.</p>;
   return (
     <>
-      <div className="chiprow">{chips.map((c, i) => <span key={i} className="chip">{c}</span>)}</div>
+      <div className="chiprow">
+        {chips.map((c, i) => <span key={i} className="chip">{c}</span>)}
+        {value.eventKeywords.map((k) => (
+          <span key={`kw-${k}`} className="chip"><UiIcon icon={Ticket} size={14} /> {k}</span>
+        ))}
+      </div>
       {value.avoid && <p className="hint">Avoid: {value.avoid}</p>}
       {value.notes && <p className="hint">{value.notes}</p>}
     </>

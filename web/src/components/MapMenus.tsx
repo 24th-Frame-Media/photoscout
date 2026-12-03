@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Check, UiIcon } from './UiIcon.js';
 
 export interface MenuItem {
   key: string;
@@ -116,7 +117,7 @@ export function MapMenus({ menus }: { menus: Menu[] }) {
                     >
                       <span className="mapmenu__sw">{i.swatch}</span>
                       <span className="grow">{i.label}</span>
-                      {toggle && <span className="mapmenu__check" aria-hidden>{i.on ? '✓' : ''}</span>}
+                      {toggle && <span className="mapmenu__check" aria-hidden>{i.on ? <UiIcon icon={Check} size={14} /> : null}</span>}
                     </button>
                   );
                 })}

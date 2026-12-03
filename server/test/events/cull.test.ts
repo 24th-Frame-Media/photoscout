@@ -339,3 +339,92 @@ test('a category hidden for one area is hidden only for events filed under it', 
   assert.equal(cullReason(ev({ area: 'Penrith', edited: ['category'] }), hubs, rules), null, 'a category set by hand stays');
   assert.equal(cullReason(ev({ area: 'Penrith', category: 'Music' }), hubs, { ...rules, excludedCategories: ['Music'] }), 'Excluded category: Music', 'the global list still applies');
 });
+
+test('non-English localized mirror URLs are culled while English and normal URLs pass', () => {
+  const localized = [
+    'https://www.visitnsw.com/de/destinations/blue-mountains/events/winter-magic',
+    'https://www.visitnsw.com/ja/events/sydney-festival',
+    'https://www.visitnsw.com/ko/events/vivid',
+    'https://www.visitnsw.com/zh-hans/events/lantern-festival',
+    'https://www.visitnsw.com/zh-hant/events/lantern-festival',
+    'https://www.visitnsw.com/cn/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/tw/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/hk/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/my/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/sg/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/us/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/nz/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/in/destinations/country-nsw/bathurst-area/events',
+    'https://www.visitnsw.com/fr/events/spring-fair',
+    'https://www.visitnsw.com/events/spring-fair?lang=es',
+    'https://www.visitnsw.com/events/spring-fair?locale=it_IT',
+  ];
+  for (const url of localized) {
+    assert.equal(detectNotAnEvent('Winter Magic Festival', '', url), 'localized mirror page', url);
+    assert.equal(
+      cullReason(ev({ ...bathurstTown, area: 'Bathurst', title: 'Winter Magic Festival', sources: [{ source: 'crawler', url }] }), hubs, ON),
+      'Not an event: localized mirror page',
+      url
+    );
+  }
+
+  const allowed = [
+    'https://www.visitnsw.com/en/destinations/blue-mountains/events/winter-magic',
+    'https://www.visitnsw.com/en-au/events/vivid',
+    'https://www.visitnsw.com/destinations/blue-mountains/events/winter-magic',
+    'https://www.visitnsw.com/events/spring-fair?lang=en-AU',
+    'https://www.visitnsw.com/events/spring-fair?locale=en',
+    'https://www.visitnsw.com/cn-tower/events/spring-fair',
+  ];
+  for (const url of allowed) {
+    assert.equal(detectNotAnEvent('Winter Magic Festival', '', url), null, url);
+    assert.equal(
+      cullReason(ev({ ...bathurstTown, area: 'Bathurst', title: 'Winter Magic Festival', sources: [{ source: 'crawler', url }] }), hubs, ON),
+      null,
+      url
+    );
+  }
+});
+
+test('ticket-marketplace and tourism listing pages are not events', () => {
+  const listings = [
+    ['What’s On Near Bathurst NSW – Events & Tickets', 'https://www.123tix.com.au/events/near/bathurst'],
+    ['What’s On Near Bathurst NSW – Events & Tickets', 'https://www.123tix.com.au/events/near/bathurst?page=3'],
+    ['Travel Events – Tickets & What’s On', 'https://www.123tix.com.au/events/categories/travel'],
+    ['What’s On in Bathurst | Events This Week & Month', 'https://www.bathurstregion.com.au/events/map/?eventDisplay=past'],
+    ['What’s On in Bathurst | Events This Week & Month', 'https://www.bathurstregion.com.au/events/photo/?eventDisplay=past'],
+    ['Archives: Events - Bathurst Region Tourism', 'https://www.bathurstregion.com.au/events/category/community-event/list/?eventDisplay=past'],
+    ['What’s On in Bathurst | Events This Week & Month', 'https://www.bathurstregion.com.au/events/list/?eventDisplay=past'],
+    ['Bathurst Heritage Trades Trail', 'https://www.bathurstregion.com.au/series/bathurst-heritage-trades-trail/'],
+    ['NSW Events', 'https://www.visitnsw.com/events'],
+    ['Events', 'https://library.bathurst.nsw.gov.au/Home/Events'],
+  ] as const;
+  for (const [title, url] of listings) {
+    assert.equal(detectNotAnEvent(title, '', url), 'Events index page, not an event', url);
+  }
+
+  assert.equal(detectNotAnEvent('Spring Fair', '', 'https://www.123tix.com.au/events/spring-fair'), null);
+  assert.equal(detectNotAnEvent('Bathurst 1000', '', 'https://www.visitnsw.com/events/bathurst-1000'), null);
+});
+
+test('venue, tag and calendar pages are not events', () => {
+  assert.equal(
+    detectNotAnEvent('Australian Fossil and Mineral Museum', '', 'https://www.bathurstregion.com.au/venue/australian-fossil-adn-mineral-museum'),
+    'Venue page, not an event'
+  );
+  assert.equal(
+    detectNotAnEvent('Chifley', '', 'https://www.bathurstregion.com.au/events/tag/chifley/'),
+    'Events index page, not an event'
+  );
+  assert.equal(
+    detectNotAnEvent('Australian Fossil and Mineral Museum', '1 event found.\n\nDecember 2026', 'https://example.com/venue/museum'),
+    'Calendar page, not an event'
+  );
+  assert.equal(
+    detectNotAnEvent('Chifley', '1 event found.\n\nDecember 2026', 'https://example.com/whats-on/chifley'),
+    'Calendar page, not an event'
+  );
+  assert.equal(detectNotAnEvent("Today's Paper | Western Advocate | Bathurst, NSW", '', 'https://www.westernadvocate.com.au/digital-print-edition/'), 'Newspaper page, not an event');
+  assert.equal(detectNotAnEvent('Kids & Teens', '', 'https://library.bathurst.nsw.gov.au/Whats-On/Kids-Teens'), 'Site navigation section, not an event');
+  assert.equal(detectNotAnEvent('Bathurst Parkrun', 'A free weekly run.', 'https://example.com/events/parkrun'), null);
+});

@@ -82,6 +82,43 @@ export function isSkippedHost(url: string): boolean {
   return SKIP_HOSTS.includes(site) || BINARY.test(new URL(url).pathname);
 }
 
+const NON_ENGLISH_PATH_PREFIX =
+  /^\/(de|fr|es|it|ja|jp|ko|kr|zh(?:-(?:cn|tw|hans|hant))?|cn|tw|hk|pt(?:-br)?|ru|ar|nl|sv|no|da|fi|pl|tr|vi|th|id|ms|hi|he|el|cs|hu|ro|uk)(?:\/|$)/i;
+
+/**
+ * Country-targeted English mirrors of tourism sites: visitnsw.com/my/…,
+ * /sg/…, /us/…, /nz/… and /in/… are the same local events again. The prefix
+ * alone is too broad to block on a normal site, so it only counts when the
+ * next segment is the tourism section this pattern is about.
+ */
+const COUNTRY_MIRROR_PATH = /^\/(my|sg|us|nz|in)\/(destinations|events)(?:\/|$)/i;
+
+/** Whether a URL points to a non-English localized mirror via path prefix or lang/locale query param. */
+export function isNonEnglishLocaleUrl(raw: string): boolean {
+  try {
+    const u = raw.startsWith('/') ? new URL(raw, 'https://example.invalid') : new URL(raw);
+    if (NON_ENGLISH_PATH_PREFIX.test(u.pathname) || COUNTRY_MIRROR_PATH.test(u.pathname)) return true;
+    for (const [k, v] of u.searchParams) {
+      const key = k.toLowerCase();
+      if (key === 'lang' || key === 'locale') {
+        const val = v.trim().toLowerCase();
+        if (val && !val.startsWith('en')) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether fetched HTML declares a non-English root `<html lang="...">` attribute. */
+export function hasNonEnglishHtmlLang(html: string): boolean {
+  const m = /<html\b[^>]*?\s(?:xml:)?lang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
+  if (!m) return false;
+  const lang = (m[1] ?? m[2] ?? m[3] ?? '').trim().toLowerCase();
+  return Boolean(lang) && !lang.startsWith('en');
+}
+
 /**
  * How much a URL looks like it leads to events, from its shape alone.
  *
@@ -90,7 +127,7 @@ export function isSkippedHost(url: string): boolean {
  * budget. Ordering is the whole trick, because the budget always runs out
  * before the web does.
  */
-export function eventLikeness(url: string): number {
+export function eventLikeness(url: string, anchorText = ''): number {
   let score = 0;
   const path = (() => {
     try {
@@ -100,8 +137,8 @@ export function eventLikeness(url: string): number {
     }
   })();
 
-  if (/\/(events?|whats-?on|gigs?|calendar|programme?|diary|shows?)(\/|$)/.test(path)) score += 10;
-  if (/\/(event|tickets?|festival|markets?|meet|show)/.test(path)) score += 4;
+  if (/\/(events?|whats-?on|gigs?|calendar|programme?|diary|shows?|fixtures?|schedule)(\/|$)/.test(path)) score += 10;
+  if (/\/(event|tickets?|festival|markets?|meet|show|motorsport|track-?days?|rally|drift|speedway|dragway|raceway|car-?show|cars-?(?:and|&)?-?coffee|swap-?meet)/.test(path)) score += 5;
   // A date in the path is the strongest signal a page is one listing, not a hub.
   if (/\/20\d\d[-/]\d{1,2}([-/]\d{1,2})?(\/|$)/.test(path)) score += 6;
   if (/\/(tag|category|author|search|login|signin|register|cart|checkout|account|privacy|terms)(\/|$)/.test(path)) score -= 8;
@@ -110,5 +147,16 @@ export function eventLikeness(url: string): number {
   const depth = path.split('/').filter(Boolean).length;
   if (depth >= 2 && depth <= 4) score += 2;
   if (depth > 6) score -= 4;
+
+  // Anchor text signal: e.g. <a href="/p/123">Track Days & Drift Calendar</a>
+  if (anchorText) {
+    const t = anchorText.toLowerCase();
+    if (/\b(events?|what'?s on|calendar|schedule|fixtures?|race ?meetings?|track ?days?|rally|drift|motorsport|car ?show|cars (?:and|&) coffee|swap ?meet|show ?(?:and|&) ?shine)\b/.test(t)) {
+      score += 6;
+    }
+    if (/\b(privacy|terms|cookie|login|sign in|cart|contact us)\b/.test(t)) {
+      score -= 6;
+    }
+  }
   return score;
 }

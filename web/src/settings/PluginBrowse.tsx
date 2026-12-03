@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Puzzle, UiIcon } from '../components/UiIcon.js';
 import { pluginsApi, type PluginStatus, type RegistryEntry, type RegistryPlugin, type RemotePreview } from './pluginsApi.js';
 import { categoryLabel, registryStatus } from './pluginsFormat.js';
 import PluginInstallDialog from './PluginInstallDialog.js';
@@ -95,7 +96,7 @@ export default function PluginBrowse({ installed, onInstalled }: {
   if (selected === '') {
     body = registries === null ? null : <p className="hint">Add a registry above to browse its plugins.</p>;
   } else if (shown === null || shown.state === 'loading') {
-    body = <p className="hint">Loading plugins…</p>;
+    body = <p className="hint">Loading plugins</p>;
   } else if (shown.state === 'error') {
     body = (
       <div className="plugins__retry">
@@ -126,7 +127,7 @@ export default function PluginBrowse({ installed, onInstalled }: {
   return (
     <div className="plugins__browse">
       {registries === null ? (
-        registryError ? <p className="status-line error" role="alert">{registryError}</p> : <p className="hint">Loading registries…</p>
+        registryError ? <p className="status-line error" role="alert">{registryError}</p> : <p className="hint">Loading registries</p>
       ) : (
         <RegistryList
           registries={registries}
@@ -268,7 +269,7 @@ function BrowseCard({ plugin, installed, checking, disabled, onInstall }: {
   return (
     <article className="plugins__card card" aria-label={plugin.name}>
       <div className="plugins__head">
-        <div className="plugins__icon" aria-hidden="true">🧩</div>
+        <div className="plugins__icon" aria-hidden="true"><UiIcon icon={Puzzle} size={20} /></div>
         <div className="plugins__head-text">
           <div className="plugins__title">
             <span className="plugins__name">{plugin.name}</span>

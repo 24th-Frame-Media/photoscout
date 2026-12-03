@@ -8,10 +8,24 @@ import type { OnRsvp } from '../useEvents.js';
 import { MarkButtons, type OnMark } from './EventCard.js';
 import CruiseMap from './CruiseMap.js';
 import EventImage from './EventImage.js';
-import InvitePanel from './InvitePanel.js';
 import Modal from './Modal.js';
 import ReportButton from './ReportButton.js';
 import { RsvpSection } from './Rsvp.js';
+import { Camera, Globe, Laptop, Ticket, UiIcon, Users, type LucideIcon } from './UiIcon.js';
+
+function socialIcon(network: string): LucideIcon {
+  switch (network.toLowerCase()) {
+    case 'instagram': return Camera;
+    case 'eventbrite': return Ticket;
+    case 'meetup': return Users;
+    case 'facebook':
+    case 'x':
+    case 'tiktok':
+    case 'youtube':
+    default:
+      return Globe;
+  }
+}
 
 /**
  * One event in full, in a large dialog over whatever page opened it: a centred panel on a desktop, the whole
@@ -28,7 +42,6 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
   geo?: Geo | null;
   returnFocusTo?: () => HTMLElement | null;
 }) {
-  const [inviting, setInviting] = useState(false);
   // The admin edit form stays hidden until an admin asks for it.
   const [showEdit, setShowEdit] = useState(false);
   // A list of events carries a cruise without its line; the one event has it.
@@ -49,8 +62,6 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
     return () => { stop = true; };
   }, [ev.cruise]);
   const convoyageLink = ev.communityId ? convoyageCruiseLink(convoyageBase, ev.communityId) : null;
-  // A different event reusing this instance starts with the invite panel shut.
-  useEffect(() => setInviting(false), [ev.group]);
 
   const title = decodeEntities(ev.title);
   const timing = timingOf(ev);
@@ -82,45 +93,66 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
           <div className="evd__chips">
             {timing.text && <span className={`evd__timing evd__timing--${timing.kind}`}>{timing.text}</span>}
             {ev.community && <span className="evbadge evbadge--community">Community</span>}
-            {ev.category && !ev.community && <span className="evbadge evbadge--cat">{ev.category}</span>}
-            {ev.isOnline && <span className="evbadge">💻 Online</span>}
-            {ev.priceText && <span className="evbadge">{decodeEntities(ev.priceText)}</span>}
-            {ev.photoScore >= 40 && <span className="evbadge" title="Photo score">📷 {Math.round(ev.photoScore)}</span>}
+            {ev.category && !ev.community && (
+              <span className="evbadge evbadge--cat">
+                {ev.category}{ev.subcategory ? ` · ${ev.subcategory}` : ''}
+              </span>
+            )}
+            {ev.disciplines?.map((d) => (
+              <span key={d} className="evbadge evbadge--cat">{d}</span>
+            ))}
+            {ev.vehicles?.map((v) => (
+              <span key={v} className="evbadge">{v}</span>
+            ))}
+            {ev.isOnline && <span className="evbadge"><UiIcon icon={Laptop} size={14} /> Online</span>}
+            {ev.photoScore >= 40 && <span className="evbadge" title="Photo score"><UiIcon icon={Camera} size={14} /> {Math.round(ev.photoScore)}</span>}
           </div>
           <h2 className="evd__title">{title}</h2>
           {ev.community && ev.organiser && (
-            <p className="hint">Organised by <Link to={`/u/${encodeURIComponent(ev.organiser)}`}>{ev.organiser}</Link></p>
+            <p className="hint">Organised by {ev.organiser}</p>
           )}
 
-          <section className="evd__block" aria-label="When">
-            <h3 className="evd__label">When</h3>
-            <p className="evd__when">{formatWhen(ev, { full: true })}</p>
-            {zone && !ev.dateOnly && <p className="hint">In your local time ({zone.replace(/_/g, ' ')})</p>}
-          </section>
-
-          <section className="evd__block" aria-label="Where">
-            <h3 className="evd__label">Where</h3>
-            <p className="evd__where">
-              {ev.isOnline ? '💻 Online event' : where || ev.locality || 'Location not listed'}
-              {distance != null && <span className="hint"> · {distance < 10 ? distance.toFixed(1) : Math.round(distance)} km from home</span>}
-            </p>
-            {map && (map.internal
-              ? <Link className="evd__link" to={map.href}>{map.label} →</Link>
-              : <a className="evd__link" href={map.href} target="_blank" rel="noopener noreferrer">{map.label} ↗</a>)}
-          </section>
+          <div className="evd__facts">
+            <div className="evd__fact">
+              <span className="evd__fact-label">When</span>
+              <div className="evd__fact-value">{formatWhen(ev, { full: true })}</div>
+              {zone && !ev.dateOnly && <div className="hint">In your local time ({zone.replace(/_/g, ' ')})</div>}
+            </div>
+            <div className="evd__fact">
+              <span className="evd__fact-label">Where</span>
+              <div className="evd__fact-value">
+                {ev.isOnline ? <><UiIcon icon={Laptop} size={16} /> Online event</> : where || ev.locality || 'Location not listed'}
+                {distance != null && <span className="hint"> · {distance < 10 ? distance.toFixed(1) : Math.round(distance)} km from home</span>}
+              </div>
+              {map && (map.internal
+                ? <Link className="evd__link" to={map.href}>{map.label} →</Link>
+                : <a className="evd__link" href={map.href} target="_blank" rel="noopener noreferrer">{map.label} ↗</a>)}
+            </div>
+            {(ev.priceText || ev.photoScore >= 40) && (
+              <div className="evd__fact">
+                <span className="evd__fact-label">At a glance</span>
+                <div className="evd__fact-value">
+                  {ev.priceText && <span>{decodeEntities(ev.priceText)}</span>}
+                  {ev.priceText && ev.photoScore >= 40 && <span className="hint"> · </span>}
+                  {ev.photoScore >= 40 && <span className="hint">Photo {Math.round(ev.photoScore)}</span>}
+                </div>
+              </div>
+            )}
+          </div>
 
           <RsvpSection ev={ev} user={user} onRsvp={onRsvp} />
 
           <div className="evd__actions">
-            <button type="button" className={inviting ? 'primary' : ''} aria-expanded={inviting} aria-controls="invite-panel" onClick={() => setInviting((v) => !v)}>
-              ✉ Invite
-            </button>
             {listing && <a className="button" href={listing} target="_blank" rel="noopener noreferrer">Listing on {hostOf(listing)} ↗</a>}
             <MarkButtons ev={ev} onMark={onMark} />
             {canEdit && <Link className="button" to={`/events/${ev.communityId}/edit`}>Edit</Link>}
+            {adminSlot && (
+              <button type="button" className="button" aria-expanded={showEdit} onClick={() => setShowEdit((v) => !v)}>
+                {showEdit ? 'Close editor' : 'Edit'}
+              </button>
+            )}
             {ev.community && user && user.id !== ev.ownerId && <ReportButton user={user} kind="community_event" id={ev.communityId!} />}
           </div>
-          {inviting && <div id="invite-panel"><InvitePanel ev={ev} user={user} /></div>}
 
           {description && (
             <section className="evd__block" aria-label="Details">
@@ -137,7 +169,7 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
               </p>
               {cruise?.route.vertices
                 ? <CruiseMap line={cruise.route.vertices} type={cruise.route.type} meet={cruise.meet} fitKey={ev.communityId} />
-                : <p className="hint">Loading the route…</p>}
+                : <p className="hint">Loading the route</p>}
               {convoyageLink && (
                 <a className="button primary" href={convoyageLink} target="_blank" rel="noopener noreferrer">Open in Convoyage</a>
               )}
@@ -150,7 +182,7 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
               <div className="evd__links">
                 {socials.map((s) => (
                   <a key={`${s.network}-${s.handle}`} href={safeHref(s.url)} target="_blank" rel="noopener noreferrer">
-                    <span aria-hidden="true">{s.icon}</span> {s.network} <span className="hint">@{s.handle}</span>
+                    <UiIcon icon={socialIcon(s.network)} size={14} /> {s.network} <span className="hint">@{s.handle}</span>
                   </a>
                 ))}
               </div>
@@ -171,14 +203,7 @@ export default function EventDetail({ ev, onClose, onMark, onRsvp, user, adminSl
           )}
 
           {!ev.community && !onMark && <p className="hint">Sign in to keep a shortlist and hide events you don't want.</p>}
-          {adminSlot && (
-            <div className="evd__admin">
-              <button type="button" className="button" aria-expanded={showEdit} onClick={() => setShowEdit((v) => !v)}>
-                {showEdit ? 'Close editor' : 'Edit'}
-              </button>
-              {showEdit && adminSlot}
-            </div>
-          )}
+          {showEdit && adminSlot && <div className="evd__admin">{adminSlot}</div>}
         </div>
       </div>
     </Modal>

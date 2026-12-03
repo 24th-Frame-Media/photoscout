@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS seeds (
   url TEXT PRIMARY KEY,
   added_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS sitemaps (
+  site TEXT PRIMARY KEY,
+  fetched_at TEXT NOT NULL,
+  urls INTEGER NOT NULL DEFAULT 0
+);
 `);
 
 /**
@@ -404,6 +410,22 @@ export interface HostRow {
 
 export function host(site: string): HostRow | undefined {
   return db.prepare('SELECT * FROM hosts WHERE site = ?').get(site) as HostRow | undefined;
+}
+
+/** Sitemaps are worth rereading now and then: sites gain and drop pages. */
+const SITEMAP_TTL_HOURS = 7 * 24;
+
+/** Whether this site's sitemaps were read recently enough to skip them. */
+export function sitemapTried(site: string): boolean {
+  const row = db.prepare('SELECT fetched_at FROM sitemaps WHERE site = ?').get(site) as { fetched_at: string } | undefined;
+  return Boolean(row && Date.now() - Date.parse(row.fetched_at) < SITEMAP_TTL_HOURS * 3600_000);
+}
+
+export function markSitemapTried(site: string, urls = 0): void {
+  db.prepare(
+    `INSERT INTO sitemaps (site, fetched_at, urls) VALUES (?, ?, ?)
+     ON CONFLICT(site) DO UPDATE SET fetched_at = excluded.fetched_at, urls = excluded.urls`
+  ).run(site, now(), urls);
 }
 
 export function rememberRobots(site: string, body: string, crawlDelayMs: number | null): void {

@@ -2,17 +2,50 @@
  * The shapes every model service is spoken to through.
  *
  * A service is one configured place to ask a model something: a local Ollama,
- * an OpenAI-compatible server, Claude or Gemini. The router picks among the
- * services that have a given role, and each provider turns a request into its
- * own wire format. Nothing outside this folder should know which is which.
+ * OpenRouter, OpenCode, a System One decision endpoint, an OpenAI-compatible
+ * server, Claude or Gemini. The router picks among the services that have a
+ * given role, and each provider turns a request into its own wire format.
+ * Nothing outside this folder should know which is which.
  */
 
-/** What a service is used for. Text: the listing pass and the importer. Vision: flyers. Chat: the Matrix bot. */
-export type LlmRole = 'text' | 'vision' | 'chat';
-export const LLM_ROLES: readonly LlmRole[] = ['text', 'vision', 'chat'];
+/**
+ * What a service is used for.
+ * - `text`: the listing pass and the importer (generative JSON).
+ * - `vision`: flyers.
+ * - `chat`: the Matrix bot.
+ * - `decision`: non-generative System One decision models (Jev, Nimble, Tev1…)
+ *   for fast probabilistic vetting, categorisation and photo-appeal scoring.
+ */
+export type LlmRole = 'text' | 'vision' | 'chat' | 'decision';
+export const LLM_ROLES: readonly LlmRole[] = ['text', 'vision', 'chat', 'decision'];
 
-export type ProviderId = 'ollama' | 'openai' | 'anthropic' | 'gemini';
-export const PROVIDER_IDS: readonly ProviderId[] = ['ollama', 'openai', 'anthropic', 'gemini'];
+export type ProviderId =
+  | 'ollama'
+  | 'openrouter'
+  | 'opencode'
+  | 'systemone'
+  | 'openai'
+  | 'anthropic'
+  | 'gemini';
+
+export const PROVIDER_IDS: readonly ProviderId[] = [
+  'ollama',
+  'openrouter',
+  'opencode',
+  'systemone',
+  'openai',
+  'anthropic',
+  'gemini',
+];
+
+/** Providers that can speak the System One / Decisions API (`POST .../systemone` or `/decisions`). */
+export const DECISION_PROVIDERS: ReadonlySet<ProviderId> = new Set([
+  'ollama',
+  'openrouter',
+  'opencode',
+  'systemone',
+  'openai',
+]);
 
 /** Which service takes the next request when several can do the same job. */
 export type LlmStrategy = 'least_busy' | 'round_robin' | 'random';
@@ -62,6 +95,78 @@ export interface TextRequest {
   numCtx?: number;
 }
 
+export interface NoulQuestion {
+  type: 'noul';
+  instructions: string;
+  /** Criteria describing true/false outcomes, or a plain description string. */
+  criteria?: { true: string; false: string } | string;
+}
+
+export interface ChoiceQuestion {
+  type: 'choice';
+  instructions: string;
+  /** Map of option key -> description (or null), or list of option keys. */
+  criteria: Record<string, string | null> | string[];
+}
+
+export interface ScoreQuestion {
+  type: 'score';
+  instructions: string;
+  /** Ordered rubric levels from lowest to highest (2 to 10 levels). */
+  criteria: string[] | Record<string, string>;
+}
+
+export type DecisionQuestion = NoulQuestion | ChoiceQuestion | ScoreQuestion;
+
+export interface DecisionRequest {
+  /** Context / evidence the decision model evaluates (string, JSON object, or array). */
+  state: unknown;
+  /** Named typed questions to evaluate in a single pass. */
+  questions: Record<string, DecisionQuestion>;
+  timeoutMs: number;
+  /** Ollama only: minutes to keep the model resident between calls. */
+  keepAliveMinutes?: number;
+}
+
+export interface NoulAnswer {
+  type: 'noul';
+  /** Calibrated probability of the condition holding true (0.0 to 1.0). */
+  probability: number;
+  /** Convenience boolean (`probability >= 0.5`). */
+  value: boolean;
+  confidence?: number;
+}
+
+export interface ChoiceAnswer {
+  type: 'choice';
+  /** Highest-probability option key. */
+  choice: string;
+  probabilities: Record<string, number>;
+  confidence?: number;
+}
+
+export interface ScoreAnswer {
+  type: 'score';
+  /** Raw probability-weighted numeric score reported by the model. */
+  score: number;
+  /** Normalized 0.0 to 1.0 position across the ordered rubric levels. */
+  normalized: number;
+  probabilities: Record<string, number>;
+  confidence?: number;
+}
+
+export type DecisionAnswer = NoulAnswer | ChoiceAnswer | ScoreAnswer;
+
+export interface DecisionResponse {
+  model: string;
+  answers: Record<string, DecisionAnswer>;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    cost?: number;
+  };
+}
+
 export interface ModelInfo {
   name: string;
   /** Bytes on disk where the service reports it; 0 otherwise. */
@@ -72,6 +177,8 @@ export interface Provider {
   listModels(s: LlmService): Promise<ModelInfo[]>;
   chatJson(s: LlmService, r: JsonRequest): Promise<unknown>;
   chatText(s: LlmService, r: TextRequest): Promise<string>;
+  /** Evaluate typed decision questions (System One / Decisions API). Optional for generative-only providers. */
+  decide?(s: LlmService, r: DecisionRequest): Promise<DecisionResponse>;
 }
 
 /** A service as the status page sees it: how it stands, and never its key. */

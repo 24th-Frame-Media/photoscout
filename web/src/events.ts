@@ -29,7 +29,7 @@ export function isOver(ev: Pick<EventItem, 'startTime' | 'endTime'>, now = Date.
   return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime() <= now;
 }
 
-export type SortKey = 'date' | 'photo' | 'distance' | 'place';
+export type SortKey = 'date' | 'photo' | 'distance' | 'place' | 'category';
 
 /**
  * The location choices that are not the name of a town. Given a colon so none
@@ -44,6 +44,8 @@ export interface Filters {
   dateChip: DateChip;
   /** Any of these categories; empty for every category. */
   categories: string[];
+  /** Any of these second-level categories within the chosen main categories. */
+  subcategories: string[];
   /**
    * Any of these: town names (locality), NEARBY, ELSEWHERE or UNKNOWN; empty
    * for no location filter at all.
@@ -61,14 +63,14 @@ export interface Filters {
 }
 
 export const DEFAULT_FILTERS: Filters = {
-  dateChip: 'all', categories: [], places: [], search: '', hideOnline: true, source: '', recentOnly: false, showHidden: false, starredOnly: false, sort: 'date',
+  dateChip: 'all', categories: [], subcategories: [], places: [], search: '', hideOnline: true, source: '', recentOnly: false, showHidden: false, starredOnly: false, sort: 'date',
 };
 
 /** Where "nearby" and "nearest" are measured from: the areas the app looks around, the first being home. */
 export type Geo = { home: Area; areas: Area[] };
 
 const FILTERS_KEY = 'photoscout.eventFilters';
-const SORTS: SortKey[] = ['date', 'photo', 'distance', 'place'];
+const SORTS: SortKey[] = ['date', 'photo', 'distance', 'place', 'category'];
 const CHIPS: DateChip[] = ['all', 'today', 'weekend', 'week', 'month'];
 
 /**
@@ -94,6 +96,7 @@ export function loadFilters(): Filters {
     return {
       dateChip: CHIPS.includes(saved.dateChip as DateChip) ? (saved.dateChip as DateChip) : d.dateChip,
       categories: strs(saved.categories, saved.category, d.categories),
+      subcategories: strs(saved.subcategories, undefined, d.subcategories),
       places: strs(saved.places, saved.place, d.places),
       search: str(saved.search, d.search),
       hideOnline: bool(saved.hideOnline, d.hideOnline),
@@ -171,8 +174,11 @@ const hasCoords = (ev: EventItem): ev is EventItem & { lat: number; lng: number 
 /** Inside one of the areas that look for events (or home, when none is switched on). */
 function isNearby(ev: EventItem, geo: Geo | null): boolean {
   if (!geo || !hasCoords(ev)) return false;
-  const areas = geo.areas.filter((a) => a.events);
-  return (areas.length ? areas : [geo.home]).some((a) => haversineKm(a.lat, a.lng, ev.lat, ev.lng) <= a.radiusKm);
+  // Home is an area too: the engine always searches it. Treating it as a
+  // fallback only when no extra areas exist made Bathurst events "elsewhere"
+  // and removed Bathurst from the town filter as soon as Eastern Creek was added.
+  const areas = [geo.home, ...geo.areas].filter((a) => a.events);
+  return areas.some((a) => haversineKm(a.lat, a.lng, ev.lat, ev.lng) <= a.radiusKm);
 }
 
 /** Whether an event is in one location choice: a town, or one of the three above. */
@@ -213,6 +219,7 @@ export function applyFilters(events: EventItem[], f: Filters, now = new Date(), 
     if (f.source && !ev.sources.includes(f.source)) return false;
     if (f.recentOnly && !isRecent(ev, now.getTime())) return false;
     if (f.categories.length && !f.categories.includes(ev.category)) return false;
+    if (f.subcategories.length && !f.subcategories.includes(ev.subcategory ?? '')) return false;
     if (f.places.length && !f.places.some((p) => inPlace(ev, p, geo))) return false;
     if (window) {
       const t = new Date(ev.startTime);
@@ -236,6 +243,14 @@ export function applyFilters(events: EventItem[], f: Filters, now = new Date(), 
       if (!pa !== !pb) return pa ? -1 : 1;
       return pa.localeCompare(pb, undefined, { sensitivity: 'base' }) || a.startTime.localeCompare(b.startTime);
     });
+  }
+  if (f.sort === 'category') {
+    // Main category, then its second level, then date.
+    return out.sort((a, b) =>
+      a.category.localeCompare(b.category, undefined, { sensitivity: 'base' })
+      || (a.subcategory ?? '').localeCompare(b.subcategory ?? '', undefined, { sensitivity: 'base' })
+      || a.startTime.localeCompare(b.startTime)
+    );
   }
   return out;
 }
@@ -506,13 +521,13 @@ export function openKeyOf(params: { group?: string; id?: string }): { group: str
 export interface Social { network: string; handle: string; url: string; icon: string }
 
 const NETWORKS: { host: RegExp; network: string; icon: string }[] = [
-  { host: /(^|\.)facebook\.com$/i, network: 'Facebook', icon: '📘' },
-  { host: /(^|\.)instagram\.com$/i, network: 'Instagram', icon: '📷' },
-  { host: /(^|\.)(twitter|x)\.com$/i, network: 'X', icon: '🐦' },
-  { host: /(^|\.)tiktok\.com$/i, network: 'TikTok', icon: '🎵' },
-  { host: /(^|\.)youtube\.com$/i, network: 'YouTube', icon: '▶️' },
-  { host: /(^|\.)eventbrite\.[a-z.]+$/i, network: 'Eventbrite', icon: '🎟' },
-  { host: /(^|\.)meetup\.com$/i, network: 'Meetup', icon: '👥' },
+  { host: /(^|\.)facebook\.com$/i, network: 'Facebook', icon: 'facebook' },
+  { host: /(^|\.)instagram\.com$/i, network: 'Instagram', icon: 'instagram' },
+  { host: /(^|\.)(twitter|x)\.com$/i, network: 'X', icon: 'x' },
+  { host: /(^|\.)tiktok\.com$/i, network: 'TikTok', icon: 'tiktok' },
+  { host: /(^|\.)youtube\.com$/i, network: 'YouTube', icon: 'youtube' },
+  { host: /(^|\.)eventbrite\.[a-z.]+$/i, network: 'Eventbrite', icon: 'eventbrite' },
+  { host: /(^|\.)meetup\.com$/i, network: 'Meetup', icon: 'meetup' },
 ];
 
 /**

@@ -17,7 +17,7 @@ export function Swatch({ cat, color = cat.color }: { cat: Category; color?: stri
 
 /** Collapsible map legend: one row per layer category, with a swatch and a visibility checkbox. */
 export function Legend({ map, vis, onToggle, extra = [] }: { map: MlMap | null; vis: Visibility; onToggle: (key: string, on: boolean) => void; extra?: readonly Category[] }) {
-  const [open, setOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth > 820);
+  const [open, setOpen] = useState(false);
   const layers = useMemo(() => (map?.getStyle().layers ?? []) as LegendLayer[], [map]);
   const groups = ['Base map', 'Overlays'] as const;
   return (

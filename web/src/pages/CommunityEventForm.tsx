@@ -4,7 +4,7 @@ import { Map as MlMap, Marker } from 'maplibre-gl';
 import { api, type CommunityEventInput, type Route, type User } from '../api.js';
 import CruiseFields, { blankCruise, cruiseInput, draftFromCruise, type CruiseDraft } from '../components/CruiseFields.js';
 import { STYLE_URL } from '../map/layers.js';
-import { fromLocalInput, toLocalInput } from '../kit.js';
+import { fromLocalInput, toLocalInput } from '../time.js';
 
 /**
  * Make or edit a community event. The place is chosen by clicking the map or by

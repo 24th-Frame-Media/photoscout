@@ -28,6 +28,14 @@ export const config = {
    */
   enabled: process.env.CRAWLER_ENABLED !== 'false',
 
+  /**
+   * Whether robots.txt disallow rules are obeyed. Off by default: the crawler
+   * still reads robots.txt for sitemap locations and crawl delays, but it does
+   * not treat a Disallow line as a refusal. Set CRAWLER_RESPECT_ROBOTS=true to
+   * put the old behaviour back.
+   */
+  respectRobots: process.env.CRAWLER_RESPECT_ROBOTS === 'true',
+
   dataDir: process.env.CRAWLER_DATA ?? path.resolve(__dirname, '../../../crawler/data'),
 
   /**
@@ -41,8 +49,8 @@ export const config = {
 
   /** Pages per cycle. The budget, and the thing to raise once it behaves. */
   maxPagesPerRun: int('CRAWLER_MAX_PAGES', 300),
-  /** How far from a seed to follow links. Two is a hub and its listings. */
-  maxDepth: int('CRAWLER_MAX_DEPTH', 2),
+  /** How far from a seed to follow links. Three is a hub, its listings, and a listing's links. */
+  maxDepth: int('CRAWLER_MAX_DEPTH', 3),
   /** Pages from any one site per cycle, so a big calendar cannot eat the budget. */
   maxPagesPerSite: int('CRAWLER_MAX_PER_SITE', 40),
   /** Simultaneous fetches across all sites. Per-site is always one. */

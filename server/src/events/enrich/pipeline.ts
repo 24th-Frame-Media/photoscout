@@ -1,17 +1,26 @@
 import { db, getKv, getSettings, saveSettings, setKv } from '../db.js';
 import { TaskLog, TaskResult } from '../tasks/registry.js';
-import { checkRole, chatJson, listServiceModels, poolKey } from '../llm/router.js';
-import { allServices, ollamaUrl, servicesFor } from '../llm/services.js';
+import { checkRole, chatJson, decide, listServiceModels, poolKey } from '../llm/router.js';
+import { allServices, hasModel, ollamaUrl, requiresApiKey, servicesFor } from '../llm/services.js';
 import { LlmError, type LlmService, type LlmServiceStatus, type LlmStrategy, type ModelInfo } from '../llm/types.js';
+import type { DecisionMode, Settings } from '../sources/types.js';
+import { isOnnxUncertain, listOnnxModels, runOnnxPass } from '../onnx/runner.js';
 import { flyerBacklog } from './visionPipeline.js';
 import { cleanAddress, validateAddress } from '../validate.js';
 import { defaultRegionFrom } from '../regions.js';
+import {
+  buildDecisionQuestions,
+  buildDecisionState,
+  readDecisionVerdict,
+  splitEnrichJobs,
+} from './decision.js';
 import {
   buildPrompt,
   buildSchema,
   contentHash,
   EnrichInput,
   EnrichJob,
+  EnrichVerdict,
   readVerdict,
 } from './schema.js';
 
@@ -31,6 +40,40 @@ import {
 
 /** Seconds one event may take before it is given up on. */
 const EVENT_TIMEOUT_MS = 90_000;
+/** Seconds one System One decision call may take (fast, with headroom for local cold loads). */
+const DECISION_TIMEOUT_MS = 30_000;
+
+/**
+ * Fingerprint identifier for the active enrichment model pool(s).
+ *
+ * When no `decision` service is configured, returns the exact `text` pool key
+ * so existing caches remain untouched. When a decision service is configured,
+ * includes it (plus the `text` pool key if text-only jobs are also running).
+ */
+export function enrichmentModelKey(settings: Settings, jobs: EnrichJob[]): string {
+  const { decisionJobs, textJobs } = splitEnrichJobs(jobs);
+  const mode: DecisionMode = settings.decisionMode ?? 'escalate';
+  const decisionKey = decisionJobs.length > 0 && mode !== 'off' ? poolKey('decision', settings) : '';
+  const textKey = poolKey('text', settings);
+  const onnxModel = listOnnxModels(settings.onnxModel).activeModel;
+  const onnxSuffix = onnxModel ? `|onnx:${onnxModel}:${mode}` : '';
+
+  if (!decisionKey) return `${textKey}${onnxSuffix}`;
+  if (textJobs.length > 0 && textKey) return `decision:${decisionKey}|text:${textKey}${onnxSuffix}`;
+  return `decision:${decisionKey}${onnxSuffix}`;
+}
+
+/** Which of `jobs` can actually run given the configured pools (decision-only skips text-only jobs). */
+export function effectiveEnrichJobs(settings: Settings, jobs: EnrichJob[]): EnrichJob[] {
+  const { decisionJobs, textJobs } = splitEnrichJobs(jobs);
+  const mode: DecisionMode = settings.decisionMode ?? 'escalate';
+  const hasDecisionPool = decisionJobs.length > 0 && servicesFor('decision', settings).length > 0 && mode !== 'off';
+  const hasOnnx = Boolean(listOnnxModels(settings.onnxModel).activeModel);
+  const remainingTextJobs = hasDecisionPool || hasOnnx ? textJobs : jobs;
+  const hasTextPool = remainingTextJobs.length > 0 && servicesFor('text', settings).length > 0;
+  if ((hasDecisionPool || hasOnnx) && !hasTextPool) return decisionJobs;
+  return jobs;
+}
 
 interface Row {
   id: number;
@@ -157,7 +200,7 @@ export function backlogCount(): number {
   const jobs = enabledJobs();
   if (jobs.length === 0) return 0;
   // Cheap enough at this scale, and only asked for when somebody is looking.
-  return pendingEvents(poolKey('text', settings), jobs, Number.MAX_SAFE_INTEGER).length;
+  return pendingEvents(enrichmentModelKey(settings, jobs), effectiveEnrichJobs(settings, jobs), Number.MAX_SAFE_INTEGER).length;
 }
 
 const recordStmt = () =>
@@ -185,18 +228,69 @@ export async function runEnrichment(log: TaskLog): Promise<TaskResult> {
   const jobs = enabledJobs();
   if (jobs.length === 0) return { ok: false, message: 'No enrichment jobs are switched on' };
 
-  const check = await checkRole('text', settings);
-  if (!check.ok) return { ok: false, message: check.message };
-  const model = poolKey('text', settings);
+  let onnxPass = { model: null as string | null, scored: 0, uncertain: 0, skipped: 0, avgLatencyMs: 0 };
+  try {
+    onnxPass = await runOnnxPass(db, settings);
+    if (onnxPass.model && onnxPass.scored > 0) {
+      log(
+        `ONNX (${onnxPass.model}): scored ${onnxPass.scored}, uncertain ${onnxPass.uncertain}, avg ${onnxPass.avgLatencyMs.toFixed(1)}ms`
+      );
+    }
+  } catch (err) {
+    log(`ONNX front-door skipped: ${(err as Error).message}`);
+  }
+
+  const hasOnnx = Boolean(onnxPass.model);
+  const decisionMode: DecisionMode = settings.decisionMode ?? 'escalate';
+  const { decisionJobs, textJobs } = splitEnrichJobs(jobs);
+  const hasDecisionService = decisionJobs.length > 0 && servicesFor('decision', settings).length > 0;
+  const canCallDecision = hasDecisionService && decisionMode !== 'off';
+  const remainingTextJobs = canCallDecision || hasOnnx ? textJobs : jobs;
+  const hasTextPool = remainingTextJobs.length > 0 && servicesFor('text', settings).length > 0;
+
+  if (!canCallDecision && !hasTextPool) {
+    if (hasOnnx) {
+      return {
+        ok: true,
+        message:
+          onnxPass.scored > 0
+            ? `ONNX ${onnxPass.model}: scored ${onnxPass.scored}, uncertain ${onnxPass.uncertain}`
+            : 'nothing new to read',
+      };
+    }
+    return { ok: false, message: 'No model chosen in Settings' };
+  }
+
+  if (canCallDecision && (!hasOnnx || decisionMode === 'override')) {
+    const check = await checkRole('decision', settings);
+    if (!check.ok) return { ok: false, message: check.message };
+  }
+  if (hasTextPool && Boolean(settings.llmEnabled)) {
+    const check = await checkRole('text', settings);
+    if (!check.ok) return { ok: false, message: check.message };
+  }
+
+  const activeJobs = effectiveEnrichJobs(settings, jobs);
+  const model = enrichmentModelKey(settings, jobs);
 
   const limit = Math.max(1, settings.llmMaxPerRun ?? 40);
-  const rows = pendingEvents(model, jobs, limit);
+  const rows = pendingEvents(model, activeJobs, limit);
   if (rows.length === 0) return { ok: true, message: 'nothing new to read' };
 
   const record = recordStmt();
+  const getOnnxRow = db.prepare(
+    `SELECT is_event_prob, not_event_reason, category, category_conf, photo_score, uncertain
+       FROM event_onnx
+      WHERE event_id = ?`
+  );
   const update = db.prepare(
-    `UPDATE events SET llm_description = ?, llm_title = ?, llm_category = ?, llm_venue_name = ?,
-                       llm_address = ?, llm_price_text = ?, llm_photo_score = ?,
+    `UPDATE events SET llm_description = CASE WHEN ? THEN ? ELSE llm_description END,
+                       llm_title = CASE WHEN ? THEN ? ELSE llm_title END,
+                       llm_category = CASE WHEN ? THEN ? ELSE llm_category END,
+                       llm_venue_name = CASE WHEN ? THEN ? ELSE llm_venue_name END,
+                       llm_address = CASE WHEN ? THEN ? ELSE llm_address END,
+                       llm_price_text = CASE WHEN ? THEN ? ELSE llm_price_text END,
+                       llm_photo_score = CASE WHEN ? THEN ? ELSE llm_photo_score END,
                        -- A place the model read is worth looking up on the map.
                        geocode_tried = CASE WHEN lat IS NULL AND (? != '' OR ? != '') THEN 0 ELSE geocode_tried END
      WHERE id = ?`
@@ -211,31 +305,140 @@ export async function runEnrichment(log: TaskLog): Promise<TaskResult> {
 
   let done = 0;
   let failed = 0;
+  let gated = 0;
+  let shadowSamples = 0;
+  const shadowLimit = Math.max(1, Math.ceil(rows.length * 0.1));
   const started = Date.now();
   log(`${rows.length} to read with ${model}`);
+  if (canCallDecision && !hasTextPool && textJobs.length > 0) {
+    log(`decision-only mode (${decisionJobs.join(', ')}); add a Listings service for ${textJobs.join(', ')}`);
+  }
+
+  const activeSet = new Set(activeJobs);
+  const ranDescribe = hasTextPool && activeSet.has('describe');
+  const ranRename = hasTextPool && activeSet.has('rename');
+  const ranExtract = hasTextPool && activeSet.has('extract');
+  const ranClassify = activeSet.has('classify');
+  const ranScore = activeSet.has('score');
 
   for (const row of rows) {
     const input = toInput(row);
-    const hash = contentHash(input, model, jobs);
+    const hash = contentHash(input, model, activeJobs);
     try {
-      const raw = await chatJson('text', {
-        prompt: buildPrompt(input, jobs),
-        // Per event, not per run: which fields it may answer depends on which
-        // ones this listing left blank.
-        schema: buildSchema(jobs, input),
-        timeoutMs: EVENT_TIMEOUT_MS,
-      }, settings);
-      const verdict = readVerdict(raw, jobs, input);
+      const onnxRow = getOnnxRow.get(String(row.id)) as
+        | {
+            is_event_prob: number;
+            not_event_reason: string;
+            category: string;
+            category_conf: number;
+            photo_score: number;
+            uncertain: number;
+          }
+        | undefined;
+      const onnxIsEvent = onnxRow ? onnxRow.is_event_prob >= 0.5 : true;
+      const onnxUncertain = onnxRow
+        ? isOnnxUncertain(onnxRow.is_event_prob, onnxRow.category_conf, settings)
+        : false;
+      const onnxVerdict: EnrichVerdict = onnxRow
+        ? {
+            ...(decisionJobs.includes('vet')
+              ? { notEvent: onnxIsEvent ? '' : (onnxRow.not_event_reason || 'not an event') }
+              : {}),
+            ...(decisionJobs.includes('classify') && onnxRow.category ? { category: onnxRow.category } : {}),
+            ...(decisionJobs.includes('score') ? { photoScore: onnxRow.photo_score } : {}),
+          }
+        : {};
+
+      let decisionVerdict: EnrichVerdict = {};
+      let writeDecisionToLlm = false;
+
+      if (canCallDecision) {
+        let shouldCallDecide = false;
+        if (decisionMode === 'override') {
+          shouldCallDecide = true;
+          writeDecisionToLlm = true;
+        } else if (decisionMode === 'escalate') {
+          shouldCallDecide = !onnxRow || onnxUncertain;
+          writeDecisionToLlm = shouldCallDecide;
+        } else if (decisionMode === 'shadow') {
+          shouldCallDecide = !onnxRow || onnxUncertain || shadowSamples < shadowLimit;
+          writeDecisionToLlm = !onnxRow;
+        }
+
+        if (shouldCallDecide) {
+          const decRes = await decide(
+            {
+              state: buildDecisionState(input),
+              questions: buildDecisionQuestions(decisionJobs),
+              timeoutMs: DECISION_TIMEOUT_MS,
+            },
+            {},
+            settings,
+          );
+          decisionVerdict = readDecisionVerdict(decRes, decisionJobs);
+          if (decisionJobs.includes('vet') && decisionVerdict.notEvent === undefined) {
+            throw new LlmError('decision model omitted is_event answer');
+          }
+          if (decisionMode === 'shadow' && onnxRow) {
+            if (!onnxUncertain) shadowSamples++;
+            const decIsEvent = !(decisionVerdict.notEvent && decisionVerdict.notEvent.length > 0);
+            const vetAgree = onnxIsEvent === decIsEvent;
+            const catAgree =
+              !decisionVerdict.category || !onnxRow.category || decisionVerdict.category === onnxRow.category;
+            if (vetAgree && catAgree) {
+              log(`shadow agree: ${row.title}`);
+            } else {
+              log(
+                `shadow disagree: ${row.title} (onnx=${onnxIsEvent ? onnxRow.category : 'reject'} vs llm=${decIsEvent ? (decisionVerdict.category ?? 'accept') : 'reject'})`
+              );
+            }
+          }
+        }
+      }
+
+      const effectiveDecision = writeDecisionToLlm
+        ? decisionVerdict
+        : onnxRow
+          ? onnxVerdict
+          : decisionVerdict;
+      // When ONNX or the external decision model rejects a listing as not a real event, skip the slower generative pass.
+      const rejectedByOnnxOrDecision = Boolean(effectiveDecision.notEvent && effectiveDecision.notEvent.length > 0);
+
+      const rowTextJobs =
+        canCallDecision || (onnxRow && (!onnxUncertain || decisionMode !== 'escalate'))
+          ? textJobs
+          : hasOnnx && decisionMode === 'escalate'
+            ? jobs
+            : remainingTextJobs;
+
+      let textVerdict: EnrichVerdict = {};
+      let ranText = false;
+      if (hasTextPool && rowTextJobs.length > 0 && !rejectedByOnnxOrDecision && Boolean(settings.llmEnabled)) {
+        const raw = await chatJson('text', {
+          prompt: buildPrompt(input, rowTextJobs),
+          // Per event, not per run: which fields it may answer depends on which
+          // ones this listing left blank.
+          schema: buildSchema(rowTextJobs, input),
+          timeoutMs: EVENT_TIMEOUT_MS,
+        }, settings);
+        textVerdict = readVerdict(raw, rowTextJobs, input);
+        ranText = true;
+      } else if (hasTextPool && rejectedByOnnxOrDecision) {
+        gated++;
+      }
+
+      const persistedDecision = writeDecisionToLlm ? decisionVerdict : {};
+      const verdict: EnrichVerdict = { ...textVerdict, ...persistedDecision };
       const venueName = cleanExtractedVenue(verdict.venueName);
       const address = cleanExtractedAddress(verdict.address);
       update.run(
-        verdict.description ?? '',
-        verdict.title ?? '',
-        verdict.category ?? '',
-        venueName,
-        address,
-        verdict.priceText ?? '',
-        verdict.photoScore ?? null,
+        ranText && ranDescribe ? 1 : 0, verdict.description ?? '',
+        ranText && ranRename ? 1 : 0, verdict.title ?? '',
+        ranClassify && verdict.category !== undefined ? 1 : 0, verdict.category ?? '',
+        ranText && ranExtract ? 1 : 0, venueName,
+        ranText && ranExtract ? 1 : 0, address,
+        ranText && ranExtract ? 1 : 0, verdict.priceText ?? '',
+        ranScore && verdict.photoScore !== undefined ? 1 : 0, verdict.photoScore ?? null,
         venueName,
         address,
         row.id
@@ -260,10 +463,11 @@ export async function runEnrichment(log: TaskLog): Promise<TaskResult> {
 
   const seconds = Math.round((Date.now() - started) / 1000);
   const left = backlogCount();
-  log(`${done} read, ${failed} failed, ${seconds}s`);
+  const gateNote = gated > 0 ? `, ${gated} gated` : '';
+  log(`${done} read${gateNote}, ${failed} failed, ${seconds}s`);
   return {
     ok: failed < rows.length,
-    message: `read ${done}${failed ? `, ${failed} failed` : ''} in ${seconds}s${left ? `, ${left} left` : ''}`,
+    message: `read ${done}${gateNote}${failed ? `, ${failed} failed` : ''} in ${seconds}s${left ? `, ${left} left` : ''}`,
   };
 }
 
@@ -288,6 +492,13 @@ export interface LlmStatus {
     backlog: number;
     read: number;
   };
+  /** System One decision models (vet, classify, photo-score). */
+  decision: {
+    configured: boolean;
+    model: string;
+    reachable: boolean;
+    problem: string;
+  };
   /** Which service takes the next request when several can do the same job. */
   strategy: LlmStrategy;
   /** Every service, with whether it answers and has its model. Never carries a key. */
@@ -311,9 +522,12 @@ const NOT_SET_UP: Probe = {
 /** Asks one service what it has. Never throws: a failure is the answer. */
 async function probe(s: LlmService): Promise<Probe> {
   if (!s.enabled) return { reachable: false, problem: 'Switched off', models: [], modelAvailable: false };
+  if (requiresApiKey(s) && !s.apiKey.trim()) {
+    return { reachable: false, problem: 'No API key set', models: [], modelAvailable: false };
+  }
   try {
     const models = await listServiceModels(s);
-    return { reachable: true, problem: '', models, modelAvailable: models.some((m) => m.name === s.model) };
+    return { reachable: true, problem: '', models, modelAvailable: hasModel(models, s.model, s.provider) };
   } catch (err) {
     return { reachable: false, problem: (err as Error).message, models: [], modelAvailable: false };
   }
@@ -337,8 +551,10 @@ export async function getLlmStatus(): Promise<LlmStatus> {
   // on these, so the tab reads the same whether it has services or not.
   const textFirst = servicesFor('text', settings)[0] ?? all.find((s) => s.roles.includes('text'));
   const visionFirst = servicesFor('vision', settings)[0] ?? all.find((s) => s.roles.includes('vision'));
+  const decisionFirst = servicesFor('decision', settings)[0] ?? all.find((s) => s.roles.includes('decision'));
   const text = textFirst ? probeOf(textFirst.id) : NOT_SET_UP;
   const vision = visionFirst ? probeOf(visionFirst.id) : NOT_SET_UP;
+  const decision = decisionFirst ? probeOf(decisionFirst.id) : NOT_SET_UP;
 
   return {
     enabled: Boolean(settings.llmEnabled),
@@ -361,6 +577,12 @@ export async function getLlmStatus(): Promise<LlmStatus> {
       modelInstalled: vision.modelAvailable,
       backlog: flyerBacklog(),
       read: countRead('event_vision'),
+    },
+    decision: {
+      configured: servicesFor('decision', settings).length > 0,
+      model: decisionFirst ? decisionFirst.model : '',
+      reachable: decision.reachable,
+      problem: decision.problem,
     },
     strategy: settings.llmStrategy ?? 'least_busy',
     services: all.map((s, i) => ({

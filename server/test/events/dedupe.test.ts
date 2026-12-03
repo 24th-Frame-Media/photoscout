@@ -238,3 +238,20 @@ test('two different markets on the same day at different venues stay apart', () 
   ]);
   assert.notEqual(groups.get(1), groups.get(2));
 });
+
+test('one listing URL is one event, however far the two geocodes land', () => {
+  const url = 'https://www.eventbrite.com.au/e/more-lambs-better-returns-tickets-1998851963029';
+  const groups = assignDedupeGroups([
+    { id: 1, title: 'More Lambs Better Returns', startTime: '2026-12-03T13:00:00.000Z', lat: -34.1275, lng: 149.7802, venueName: 'Abercrombie Road', url },
+    { id: 2, title: 'More Lambs Better Returns', startTime: '2026-12-03T13:00:00.000Z', lat: -33.19, lng: 149.7511, venueName: 'Abercrombie Road', url },
+  ]);
+  assert.equal(groups.get(1), groups.get(2));
+});
+
+test('the same run on the same day at one street is one event even when pins differ', () => {
+  const groups = assignDedupeGroups([
+    { id: 1, title: 'Goulburn Parkrun', startTime: '2026-12-04T21:00:00.000Z', lat: -34.7523, lng: 149.7198, venueName: 'Goulburn Parkrun', address: 'off Fitzroy Street, Goulburn, NSW, 2580' },
+    { id: 2, title: 'Goulburn Parkrun', startTime: '2026-12-04T21:00:00.000Z', lat: -34.7360, lng: 149.7066, venueName: '', address: 'off Fitzroy Street, Goulburn, NSW 2580' },
+  ]);
+  assert.equal(groups.get(1), groups.get(2));
+});

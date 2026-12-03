@@ -13,6 +13,8 @@ import { anchorQueries, coordsDisagree, isPlace, pickAnchor, pickAreaHit, stated
 import { vettingOn } from './enrich/pipeline.js';
 import { chooseFields, EditError, orderMembers, parseEditPatch } from './merge.js';
 import type { EditableField } from './merge.js';
+import { detectVehicleProfile, type MotorsportDiscipline, type VehicleType } from './vehicles.js';
+import { classifySubcategory, refineCategory } from './categories.js';
 
 export { EditError } from './merge.js';
 import type { EnrichedBy, EventRow } from './merge.js';
@@ -57,6 +59,10 @@ export interface MergedEvent {
   lng: number | null;
   imageUrl: string;
   category: string;
+  /** The second level under `category`, e.g. Track day under Motorsport; '' when none fits. */
+  subcategory?: string;
+  vehicles?: VehicleType[];
+  disciplines?: MotorsportDiscipline[];
   priceText: string;
   isOnline: boolean;
   /**
@@ -84,6 +90,9 @@ export interface MergedEvent {
   pending: boolean;
   /** The model is checking listings and has not passed this one. */
   unvetted?: boolean;
+  /** Admin override status ('approved', 'rejected', or '') and human reason. */
+  manualVet?: '' | 'approved' | 'rejected';
+  manualVetReason?: string;
   /**
    * No coordinates, no venue, no address, no town: nothing to say where it is.
    * Shown as "Unknown location", and culled unless something else says it is
@@ -209,9 +218,15 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
   const opts = { archived };
   const rows = db
     .prepare(
-      `SELECT e.*, x.ok AS enrichment_ok, x.note AS enrichment_note, x.enriched_at AS enrichment_at
+      `SELECT e.*,
+              x.ok AS enrichment_ok, x.note AS enrichment_note, x.enriched_at AS enrichment_at,
+              o.model AS onnx_model, o.is_event_prob AS onnx_is_event_prob,
+              o.not_event_reason AS onnx_not_event_reason, o.category AS onnx_category,
+              o.category_conf AS onnx_category_conf, o.photo_score AS onnx_photo_score,
+              o.uncertain AS onnx_uncertain, o.ran_at AS onnx_ran_at
          FROM events e
          LEFT JOIN event_enrichment x ON x.event_id = e.id
+         LEFT JOIN event_onnx o ON o.event_id = CAST(e.id AS TEXT)
         ${opts.archived ? '' : 'WHERE e.archived = 0 '}
         ORDER BY e.start_time ASC`
     )
@@ -237,7 +252,14 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
     if (members.every((m) => m.archived === 1)) archivedGroups.add(group);
     const chosen = chooseFields(members);
     const bestDescription = chosen.description;
-    const { venueName, address, note, enriched } = chosen;
+    const { address, note, enriched } = chosen;
+    // A listing page often fills `location.name` with the event's own title,
+    // which then showed "The Long Way" as the venue under "The Long Way".
+    const venueName =
+      chosen.venueName && chosen.venueName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() ===
+      chosen.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+        ? ''
+        : chosen.venueName;
     // A merge is worth doing partly for this: a listing with no picture
     // inherits one from its twin. Distinct images are kept so nothing is lost.
     const images = [...new Set(members.map((m) => m.image_url).filter(Boolean))];
@@ -266,6 +288,25 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
       ? null
       : members.map((m) => m.first_seen_at as string).sort()[0];
 
+    const vehicleProfile = detectVehicleProfile(chosen.title, bestDescription, venueName, chosen.category);
+    const initialSubcategory = classifySubcategory(chosen.category, chosen.title, bestDescription, venueName);
+    const category = refineCategory(chosen.category, initialSubcategory, chosen.title, bestDescription);
+    const subcategory = category === chosen.category
+      ? initialSubcategory
+      : (classifySubcategory(category, chosen.title, bestDescription, venueName) || initialSubcategory);
+
+    const manualVetMember =
+      members.find((m) => m.manual_vet === 'rejected') ??
+      members.find((m) => m.manual_vet === 'approved');
+    const manualVet: '' | 'approved' | 'rejected' =
+      manualVetMember?.manual_vet === 'rejected'
+        ? 'rejected'
+        : manualVetMember?.manual_vet === 'approved'
+          ? 'approved'
+          : '';
+    const manualVetReason =
+      members.find((m) => m.manual_vet === manualVet && m.manual_vet_reason)?.manual_vet_reason ?? '';
+
     merged.push({
       group,
       title: chosen.title,
@@ -277,7 +318,7 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
       // The main listing's own dates when one was picked: the posts merged in
       // with it are about the event, and date themselves by when they posted.
       ...groupStart(parent ? [parent] : members, chosen.startTime),
-      endTime: (parent ? parent.end_time : members.find((m) => m.end_time)?.end_time) ?? null,
+      endTime: chosen.endTime || ((parent ? parent.end_time : members.find((m) => m.end_time)?.end_time) ?? null),
       venueName,
       address,
       locality,
@@ -289,7 +330,10 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
       lng: members.find((m) => m.lng != null)?.lng ?? null,
       imageUrl: shownImages[0] ?? '',
       images: shownImages,
-      category: chosen.category,
+      category,
+      subcategory,
+      ...(vehicleProfile.vehicles.length > 0 ? { vehicles: vehicleProfile.vehicles } : {}),
+      ...(vehicleProfile.disciplines.length > 0 ? { disciplines: vehicleProfile.disciplines } : {}),
       priceText: chosen.priceText,
       isOnline: members.every((m) => m.is_online === 1),
       photoScore: chosen.photoScore,
@@ -301,10 +345,16 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
           llm_vet_note: m.llm_vet_note,
           llm_vetted_at: m.llm_vetted_at,
           enrichment_failed: m.enrichment_ok === 0,
+          onnx_is_event_prob: m.onnx_is_event_prob,
+          onnx_not_event_reason: m.onnx_not_event_reason,
+          onnx_uncertain: m.onnx_uncertain,
+          onnx_ran_at: m.onnx_ran_at,
         })),
         firstSeenAt,
         vetOn
       ),
+      manualVet,
+      manualVetReason,
       unknownLocation:
         !members.some((m) => m.lat != null && m.lng != null) && !venueName && !address && !locality,
       // Decided below, with the place.
@@ -470,6 +520,7 @@ const EDIT_COLUMNS: Record<EditableField, string> = {
   title: 'edit_title',
   description: 'edit_description',
   startTime: 'edit_start_time',
+  endTime: 'edit_end_time',
   venueName: 'edit_venue_name',
   address: 'edit_address',
   category: 'edit_category',
@@ -524,6 +575,68 @@ export function setGroupFlag(group: string, flag: 'starred' | 'hidden', value: b
   const stmt = db.prepare(`UPDATE events SET ${flag} = ? WHERE id = ?`);
   for (const id of ids) stmt.run(value ? 1 : 0, id);
   bumpEventsVersion();
+}
+
+/**
+ * Manually approve, reject (with optional human reason), or clear admin override
+ * on every listing row behind a merged event group.
+ */
+export function reviewGroup(
+  group: string,
+  decision: 'approved' | 'rejected' | 'clear',
+  reason = ''
+): MergedEvent {
+  const ids = memberRows(group).map((r) => r.id);
+  if (ids.length === 0) throw new EditError(`Unknown event: ${group}`);
+  const cleanReason = reason.trim().slice(0, 300);
+
+  const stmt = db.prepare('UPDATE events SET manual_vet = ?, manual_vet_reason = ?, hidden = ? WHERE id = ?');
+  const nextVet = decision === 'clear' ? '' : decision;
+  const nextReason = decision === 'clear' ? '' : cleanReason;
+  const nextHidden = decision === 'rejected' ? 1 : 0;
+
+  db.exec('BEGIN');
+  try {
+    for (const id of ids) stmt.run(nextVet, nextReason, nextHidden, id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  bumpEventsVersion();
+  const updated = getMergedEvent(group);
+  if (!updated) throw new EditError(`Unknown event: ${group}`);
+  return updated;
+}
+
+/**
+ * Clear stored AI vetting and enrichment cache for an event's member rows so
+ * the next AI enrichment run evaluates it fresh.
+ */
+export function revetGroup(group: string): { cleared: number } {
+  const ids = memberRows(group).map((r) => r.id);
+  if (ids.length === 0) throw new EditError(`Unknown event: ${group}`);
+
+  const clearEnrich = db.prepare('DELETE FROM event_enrichment WHERE event_id = ?');
+  const clearOnnx = db.prepare('DELETE FROM event_onnx WHERE event_id = ?');
+  const clearVet = db.prepare(
+    "UPDATE events SET llm_vet_note = '', llm_vetted_at = '', manual_vet = '', manual_vet_reason = '' WHERE id = ?"
+  );
+  let cleared = 0;
+  db.exec('BEGIN');
+  try {
+    for (const id of ids) {
+      cleared += Number(clearEnrich.run(id).changes);
+      clearOnnx.run(String(id));
+      clearVet.run(id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  bumpEventsVersion();
+  return { cleared };
 }
 
 /**

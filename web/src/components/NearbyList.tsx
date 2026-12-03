@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import type { Plane, TrainPosition } from '../api.js';
+import type { Plane as PlaneData, TrainPosition } from '../api.js';
 import { capRows, NEARBY_CAP, planeRows, trainRows, type PlaneRow, type TrainRow } from '../map/nearby.js';
+import { Plane, TrainFront, UiIcon, type LucideIcon } from './UiIcon.js';
 
 interface Props {
-  planes: Plane[] | null; // null = feed off
+  planes: PlaneData[] | null; // null = feed off
   trains: TrainPosition[] | null;
   centre: { lat: number; lng: number };
   onHover: (at: [number, number] | null) => void;
@@ -17,15 +18,15 @@ interface Props {
   onOpenChange?: (open: boolean) => void;
 }
 
-function Section<T extends { id: string; lat: number; lng: number }>({ title, rows, render, onHover, onPick, onFollow, following }: {
-  title: string; rows: T[]; render: (r: T) => React.ReactNode; onHover: Props['onHover']; onPick: (r: T) => void;
+function Section<T extends { id: string; lat: number; lng: number }>({ icon: Icon, title, rows, render, onHover, onPick, onFollow, following }: {
+  icon?: LucideIcon; title: string; rows: T[]; render: (r: T) => React.ReactNode; onHover: Props['onHover']; onPick: (r: T) => void;
   onFollow?: (r: T) => void; following?: string | null;
 }) {
   const [all, setAll] = useState(false);
   const shown = capRows(rows, all);
   return (
     <section className="nearby__section">
-      <h4>{title} <span className="nearby__count">{rows.length}</span></h4>
+      <h4>{Icon && <UiIcon icon={Icon} size={16} />} {title} <span className="nearby__count">{rows.length}</span></h4>
       {rows.length === 0 && <p className="nearby__empty">None in range</p>}
       <ul>
         {shown.map((r) => (
@@ -61,7 +62,7 @@ export function NearbyList({ planes, trains, centre, onHover, onPlane, onTrain, 
       {open && (
         <div className="nearby__panel" onMouseLeave={() => onHover(null)}>
           {pRows && (
-            <Section title="✈ Planes" rows={pRows} onHover={onHover} onPick={onPlane} following={following}
+            <Section icon={Plane} title="Planes" rows={pRows} onHover={onHover} onPick={onPlane} following={following}
               onFollow={onFollow && ((r) => onFollow('plane', r))} render={(r) => (
               <>
                 <span className="nearby__arrow" style={{ transform: `rotate(${r.track ?? 0}deg)`, opacity: r.track == null ? 0.3 : 1 }} aria-hidden>↑</span>
@@ -72,7 +73,7 @@ export function NearbyList({ planes, trains, centre, onHover, onPlane, onTrain, 
             )} />
           )}
           {tRows && (
-            <Section title="🚆 Trains" rows={tRows} onHover={onHover} onPick={onTrain} following={following}
+            <Section icon={TrainFront} title="Trains" rows={tRows} onHover={onHover} onPick={onTrain} following={following}
               onFollow={onFollow && ((r) => onFollow('train', r))} render={(r) => (
               <>
                 <span className="nearby__main"><strong>{r.title}</strong>

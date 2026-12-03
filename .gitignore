@@ -11,3 +11,9 @@ __pycache__/
 androguard.db*
 /frida-server*
 mobile-dist/
+mobile-dist-updated/
+temp-artifacts/
+location-scout.geojson
+.agents/
+.serena/
+.venv/

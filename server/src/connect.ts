@@ -14,43 +14,105 @@ import type { Db } from './db.js';
 export const SCOPES = {
   'events:read': 'See events, and who is going',
   'events:rsvp': 'Say you are going or interested, and star or hide events',
+  'events:write': 'Create, edit and delete your community events',
   'spots:read': 'See spots and their photos',
-  'checkins:write': 'Check in at spots and events',
-  'feed:write': 'Read the feed, and comment and vote on posts',
-  'routes:read': 'See routes',
+  'spots:write': 'Create, edit and delete your spots, places and photos',
+  'light:read': 'Calculate sun, moon, golden hour and shoot windows',
+  'feeds:read': 'Read live feeds (weather, marine, planes, trains, rail, cameras, fires, aurora, geocode)',
+  'routes:read': 'See rolling routes and road snapping',
+  'routes:write': 'Create, edit and delete your rolling routes',
+  'profile:read': 'Read your account status and settings',
 } as const;
 export type Scope = keyof typeof SCOPES;
 export const isScope = (s: string): s is Scope => Object.hasOwn(SCOPES, s);
 
 /**
- * Which requests a bearer token may make, and under which scope. Anything not
- * listed is refused to every bearer token whatever its scopes: those routes
- * keep requiring the cookie session. Paths are matched as normalizePath gives
- * them (lower case, no query, no trailing slash); HEAD counts as GET.
+ * Which requests a bearer token or API key may make, and under which scope.
+ * Anything not listed is refused whatever its scopes: session-only routes
+ * (account/key/app management, admin) keep requiring the browser session cookie.
+ * Paths are matched as normalizePath gives them (lower case, no query, no trailing slash); HEAD counts as GET.
  */
 const SCOPE_ROUTES: { scope: Scope; method: string; path: RegExp }[] = [
+  // Events
   { scope: 'events:read', method: 'GET', path: /^\/api\/events$/ },
   { scope: 'events:read', method: 'GET', path: /^\/api\/events\/[^/]+$/ },
   { scope: 'events:read', method: 'GET', path: /^\/api\/events\/[^/]+\/rsvp$/ },
+  { scope: 'events:read', method: 'GET', path: /^\/api\/flyer\/[^/]+\/[^/]+$/ },
   { scope: 'events:read', method: 'GET', path: /^\/api\/community-events$/ },
   { scope: 'events:read', method: 'GET', path: /^\/api\/community-events\/[^/]+$/ },
   { scope: 'events:read', method: 'GET', path: /^\/api\/community-events\/[^/]+\/rsvp$/ },
   { scope: 'events:rsvp', method: 'PUT', path: /^\/api\/events\/[^/]+\/state$/ },
   { scope: 'events:rsvp', method: 'PUT', path: /^\/api\/events\/[^/]+\/rsvp$/ },
+  { scope: 'events:rsvp', method: 'DELETE', path: /^\/api\/events\/[^/]+\/rsvp$/ },
   { scope: 'events:rsvp', method: 'PUT', path: /^\/api\/community-events\/[^/]+\/rsvp$/ },
   { scope: 'events:rsvp', method: 'DELETE', path: /^\/api\/community-events\/[^/]+\/rsvp$/ },
+  { scope: 'events:write', method: 'POST', path: /^\/api\/community-events$/ },
+  { scope: 'events:write', method: 'PATCH', path: /^\/api\/community-events\/[^/]+$/ },
+  { scope: 'events:write', method: 'DELETE', path: /^\/api\/community-events\/[^/]+$/ },
+
+  // Spots & Places
+  { scope: 'spots:read', method: 'GET', path: /^\/api\/places$/ },
+  { scope: 'spots:read', method: 'GET', path: /^\/api\/places\/[^/]+$/ },
   { scope: 'spots:read', method: 'GET', path: /^\/api\/spots$/ },
   { scope: 'spots:read', method: 'GET', path: /^\/api\/spots\/[^/]+$/ },
   { scope: 'spots:read', method: 'GET', path: /^\/api\/spots\/[^/]+\/photos$/ },
   { scope: 'spots:read', method: 'GET', path: /^\/api\/photos\/[^/]+\/(file|thumb)$/ },
-  { scope: 'checkins:write', method: 'POST', path: /^\/api\/checkins$/ },
-  { scope: 'feed:write', method: 'GET', path: /^\/api\/feed$/ },
-  { scope: 'feed:write', method: 'GET', path: /^\/api\/posts\/[^/]+\/comments$/ },
-  { scope: 'feed:write', method: 'POST', path: /^\/api\/posts\/[^/]+\/comments$/ },
-  { scope: 'feed:write', method: 'PUT', path: /^\/api\/posts\/[^/]+\/vote$/ },
-  { scope: 'feed:write', method: 'DELETE', path: /^\/api\/posts\/[^/]+\/vote$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/places$/ },
+  { scope: 'spots:write', method: 'PATCH', path: /^\/api\/places\/[^/]+$/ },
+  { scope: 'spots:write', method: 'DELETE', path: /^\/api\/places\/[^/]+$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/spots$/ },
+  { scope: 'spots:write', method: 'PATCH', path: /^\/api\/spots\/[^/]+$/ },
+  { scope: 'spots:write', method: 'DELETE', path: /^\/api\/spots\/[^/]+$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/spots\/[^/]+\/photos$/ },
+  { scope: 'spots:write', method: 'PATCH', path: /^\/api\/photos\/[^/]+$/ },
+  { scope: 'spots:write', method: 'DELETE', path: /^\/api\/photos\/[^/]+$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/suggestions$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/candidates\/[^/]+\/promote$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/candidates\/[^/]+\/enrich$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/spots\/[^/]+\/enrich$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/places\/[^/]+\/enrich$/ },
+  { scope: 'spots:write', method: 'POST', path: /^\/api\/import$/ },
+  { scope: 'spots:read', method: 'GET', path: /^\/api\/export\.(geojson|gpx)$/ },
+
+  // Sun / Moon / Lighting / Shoot Plan
+  { scope: 'light:read', method: 'GET', path: /^\/api\/light$/ },
+  { scope: 'light:read', method: 'GET', path: /^\/api\/light\/bearing$/ },
+  { scope: 'light:read', method: 'GET', path: /^\/api\/spots\/[^/]+\/light$/ },
+  { scope: 'light:read', method: 'GET', path: /^\/api\/spots\/[^/]+\/shoot-plan$/ },
+
+  // Live feeds & overlays
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/weather$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/weather\/wind-grid$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/marine$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/planes$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/planes\/[^/]+\/info$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/rail$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/trains$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/trains\/status$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/trains\/passes$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/spots\/[^/]+\/(trains|freight|commons|nearby)$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/places\/[^/]+\/nearby$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/cameras$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/cameras\/[^/]+\/image$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/fires$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/aurora$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/buildings$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/roads$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/candidates$/ },
+  { scope: 'feeds:read', method: 'GET', path: /^\/api\/geocode$/ },
+
+  // Rolling Routes
   { scope: 'routes:read', method: 'GET', path: /^\/api\/routes$/ },
   { scope: 'routes:read', method: 'GET', path: /^\/api\/routes\/[^/]+$/ },
+  { scope: 'routes:read', method: 'GET', path: /^\/api\/route$/ },
+  { scope: 'routes:write', method: 'POST', path: /^\/api\/routes$/ },
+  { scope: 'routes:write', method: 'PATCH', path: /^\/api\/routes\/[^/]+$/ },
+  { scope: 'routes:write', method: 'DELETE', path: /^\/api\/routes\/[^/]+$/ },
+
+  // Profile / discovery
+  { scope: 'profile:read', method: 'GET', path: /^\/api\/auth\/status$/ },
+  { scope: 'profile:read', method: 'GET', path: /^\/api\/settings$/ },
+  { scope: 'profile:read', method: 'GET', path: /^\/api\/version$/ },
 ];
 
 /** The scope a bearer request needs, or null when no scope opens that route to apps at all. */
@@ -235,14 +297,42 @@ export function bearerUser(db: Db, token: string, now = Date.now()): BearerAuth 
   return { userId: r.user_id, role: r.role, scopes: r.scopes.split(' ').filter(isScope), grantId: r.grant_id };
 }
 
+export const MOBILE_CLIENT_ID = 'photoscout-mobile';
+export const MOBILE_DEFAULT_SCOPES: readonly Scope[] = Object.keys(SCOPES) as Scope[];
+
+/**
+ * Mint revocable OAuth access + refresh tokens directly for a first-party
+ * native mobile sign-in (local password or email OTP) without requiring
+ * operator-registered `OAUTH_CLIENTS`. Each device sign-in creates its own
+ * grant row so it appears in Settings -> Connected Apps and can be revoked
+ * independently.
+ */
+export function issueDirectTokens(
+  db: Db,
+  a: { userId: string; clientId?: string; scopes?: readonly Scope[] },
+  now = Date.now(),
+): TokenPair {
+  const clientId = a.clientId || MOBILE_CLIENT_ID;
+  const scopes = (a.scopes && a.scopes.length > 0 ? a.scopes : MOBILE_DEFAULT_SCOPES).join(' ');
+  const grantId = crypto.randomUUID();
+  db.handle
+    .prepare('INSERT INTO oauth_grants (id, user_id, client_id, scopes, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(grantId, a.userId, clientId, scopes, iso(now));
+  return mintTokens(db, grantId, scopes, now);
+}
+
 export interface ConnectedApp { id: string; clientId: string; name: string; scopes: Scope[]; createdAt: string; lastUsedAt: string | null }
 
 export function listConnectedApps(db: Db, userId: string): ConnectedApp[] {
   const rows = db.handle.prepare('SELECT id, client_id, scopes, created_at, last_used_at FROM oauth_grants WHERE user_id = ? ORDER BY created_at DESC')
     .all(userId) as { id: string; client_id: string; scopes: string; created_at: string; last_used_at: string | null }[];
   return rows.map((r) => ({
-    id: r.id, clientId: r.client_id, name: findClient(r.client_id)?.name ?? r.client_id,
-    scopes: r.scopes.split(' ').filter(isScope), createdAt: r.created_at, lastUsedAt: r.last_used_at,
+    id: r.id,
+    clientId: r.client_id,
+    name: r.client_id === MOBILE_CLIENT_ID ? 'PhotoScout Mobile' : (findClient(r.client_id)?.name ?? r.client_id),
+    scopes: r.scopes.split(' ').filter(isScope),
+    createdAt: r.created_at,
+    lastUsedAt: r.last_used_at,
   }));
 }
 

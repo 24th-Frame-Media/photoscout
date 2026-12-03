@@ -8,6 +8,7 @@ import {
   statedOf, textAnchorQuery
 } from './locate.js';
 import { MAX_DURATION_MS } from './shared/when.js';
+import { CATEGORY_TREE } from './categories.js';
 import { photoScore } from './photoScore.js';
 import { crawlerSource, sendCrawlerVerdicts } from './sources/crawler.js';
 import { eventbrite } from './sources/eventbrite.js';
@@ -20,10 +21,11 @@ import { websearch } from './sources/websearch.js';
 import { EventSourceAdapter, Location, MissingConfigError, RawEvent, SourceStatus } from './sources/types.js';
 import { cachedGeocode, geocode, isGeocodeCached } from './geocode.js';
 import { classifyEvent } from './sources/topics.js';
-import { cleanAddress, cleanDescription, validateAddress, validateDates, validateLocation } from './validate.js';
+import { cleanAddress, cleanDescription, cleanEventText, validateAddress, validateDates, validateLocation } from './validate.js';
 import { localitiesFrom, resolveVenueAlias, unifyVenueNames } from './venues.js';
 import { defaultRegionFrom, isBareCityLabel, localityOf, regionOf } from './regions.js';
 import { bumpEventsVersion } from './events.js';
+import { runOnnxPass } from './onnx/runner.js';
 import { getPluginEventSource, listPluginEventSources, normalizePluginRawEvents } from './pluginSources.js';
 import type { PluginRawEvent } from '../plugins/types.js';
 
@@ -334,6 +336,15 @@ export async function refreshAll(): Promise<SourceStatus[]> {
 
     note('Matching duplicate listings');
     recomputeDedupeGroups();
+    try {
+      const onnx = await runOnnxPass(db, settings);
+      if (onnx.model && onnx.scored > 0) {
+        bumpEventsVersion();
+        note(`ONNX (${onnx.model}): scored ${onnx.scored}, uncertain ${onnx.uncertain}`);
+      }
+    } catch (err) {
+      console.warn(`[refresh] ONNX pass skipped: ${(err as Error).message}`);
+    }
     setKv('lastRefresh', now);
     // Which of the crawler's finds survived all that, so it reads the pages
     // that produce good events more often. Never throws.
@@ -708,6 +719,11 @@ export async function addManualEvent(input: ManualEvent): Promise<string> {
     }
   }
   recomputeDedupeGroups();
+  try {
+    await runOnnxPass(db, getSettings());
+  } catch (err) {
+    console.warn(`[refresh] ONNX pass after manual add skipped: ${(err as Error).message}`);
+  }
   const group = db.prepare('SELECT manual_group, dedupe_group FROM events WHERE id = ?').get(row.id) as unknown as {
     manual_group: string;
     dedupe_group: string;
@@ -860,8 +876,8 @@ function insertRaw(
   stmt.run(
     source,
     ev.sourceId,
-    ev.title.slice(0, 300),
-    cleanDescription(ev.description).slice(0, 4000),
+    cleanDescription(ev.title).replace(/\s+/g, ' ').trim().slice(0, 300),
+    cleanEventText(ev.description).slice(0, 4000),
     new Date(ev.startTime).toISOString(),
     ev.endTime ? new Date(ev.endTime).toISOString() : null,
     cleanAddress(venueName, region),
@@ -898,9 +914,13 @@ export function reclassifyAll(): number {
   const update = db.prepare('UPDATE events SET category = ? WHERE id = ?');
   let changed = 0;
   for (const row of rows) {
-    // The stored category may itself be a previous verdict, so classify from
-    // the text alone and let the source's original value stay out of it.
-    const next = classifyEvent(row.title, row.description ?? '', '', row.venue_name ?? '');
+    // Keep a category a source already chose when it is one of ours: the
+    // classifier gets it as a hint, and a generic "Event" verdict must not
+    // throw away "Motorsport", "Markets" or another main category. Passing ''
+    // here erased every source-supplied category on every refresh.
+    const stored = row.category.trim();
+    const hint = CATEGORY_TREE[stored] ? stored : '';
+    const next = classifyEvent(row.title, row.description ?? '', hint, row.venue_name ?? '');
     if (next !== row.category) {
       update.run(next, row.id);
       changed++;
@@ -912,7 +932,7 @@ export function reclassifyAll(): number {
 function recomputeDedupeGroups(): void {
   const rows = db
     // The model's name where it gave one: a caption for a title matches nothing.
-    .prepare("SELECT id, COALESCE(NULLIF(llm_title, ''), title) AS title, start_time AS startTime, end_time AS endTime, lat, lng, venue_name AS venueName, date_only AS dateOnly FROM events ORDER BY start_time ASC, id ASC")
+    .prepare("SELECT id, COALESCE(NULLIF(llm_title, ''), title) AS title, start_time AS startTime, end_time AS endTime, lat, lng, venue_name AS venueName, date_only AS dateOnly, url AS url, address AS address FROM events ORDER BY start_time ASC, id ASC")
     .all() as unknown as DedupeInput[];
   const groups = assignDedupeGroups(rows);
   const update = db.prepare('UPDATE events SET dedupe_group = ? WHERE id = ?');
@@ -1009,6 +1029,11 @@ export async function ingestPluginEvents(
   }
 
   recomputeDedupeGroups();
+  try {
+    await runOnnxPass(db, settings);
+  } catch (err) {
+    console.warn(`[refresh] ONNX pass after plugin ingest skipped: ${(err as Error).message}`);
+  }
   const dropped =
     (rejected ? `, ${rejected} rejected on date` : '') + (outsideArea ? `, ${outsideArea} outside every area` : '');
   setStatus(sourceName, 'ok', `Ingested ${kept.length} events${dropped}`, kept.length);

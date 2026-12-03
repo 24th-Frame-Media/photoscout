@@ -1,83 +1,95 @@
-#!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const isWin = process.platform === 'win32';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, '..');
+const mobileDir = path.join(root, 'mobile');
 
-function run(cmd, args, cwd = root) {
+function run(cmd, args, cwd = mobileDir) {
   return new Promise((resolve, reject) => {
-    console.log(`> ${cmd} ${args.join(' ')}`);
-    const proc = isWin && cmd.endsWith('.bat')
-      ? spawn('cmd.exe', ['/c', cmd, ...args], { cwd, stdio: 'inherit' })
-      : spawn(cmd, args, { cwd, stdio: 'inherit' });
-    proc.on('close', (code) => {
+    const child = spawn(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+    child.on('exit', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`Command failed with exit code ${code}`));
+      else reject(new Error(`${cmd} ${args.join(' ')} exited with code ${code}`));
     });
+    child.on('error', reject);
   });
 }
 
-const [action = 'help', target = 'android'] = process.argv.slice(2);
+function hasCommand(cmd) {
+  const probe = spawnSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { stdio: 'ignore' });
+  return probe.status === 0;
+}
+
+async function runFlutter(args) {
+  if (hasCommand('flutter')) {
+    return run('flutter', args, mobileDir);
+  }
+  if (process.platform !== 'win32' && hasCommand('nix-shell')) {
+    const escaped = args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(' ');
+    return run('nix-shell', ['-p', 'flutter', '--run', `flutter ${escaped}`], mobileDir);
+  }
+  throw new Error('Flutter SDK not found in PATH (and nix-shell is unavailable). Install Flutter or run inside nix-shell -p flutter.');
+}
+
+function dartDefineArgs() {
+  const serverUrl = process.env.PHOTOSCOUT_SERVER_URL?.trim();
+  return serverUrl ? [`--dart-define=PHOTOSCOUT_SERVER_URL=${serverUrl}`] : [];
+}
 
 async function main() {
-  if (action === 'help' || action === '--help') {
-    console.log(`PhotoScout Mobile CLI
+  const target = process.argv[2] || 'android';
+  const action = process.argv[3] || 'build';
 
-Usage:
-  node scripts/mobile.mjs build android       Build Android debug & release APKs
-  node scripts/mobile.mjs install android     Install debug APK on connected phone/emulator via adb
-  node scripts/mobile.mjs build ios           Build iOS unsigned IPA (macOS only)
-`);
+  if (target === 'analyze') {
+    await runFlutter(['analyze']);
+    return;
+  }
+  if (target === 'test') {
+    await runFlutter(['test']);
     return;
   }
 
   if (target === 'android') {
-    const androidDir = path.join(root, 'android');
-    const gradlew = isWin ? path.join(androidDir, 'gradlew.bat') : './gradlew';
-
     if (action === 'build') {
-      console.log('Building Android debug APK...');
-      await run(gradlew, ['assembleDebug'], androidDir);
-      console.log('\nSuccess! APK created at: android/app/build/outputs/apk/debug/app-debug.apk');
+      console.log('Building shared Flutter Android debug & release APKs...');
+      await runFlutter(['build', 'apk', '--debug', ...dartDefineArgs()]);
+      await runFlutter(['build', 'apk', '--release', ...dartDefineArgs()]);
+      console.log('\nAPKs written under mobile/build/app/outputs/flutter-apk/');
     } else if (action === 'install') {
-      const apk = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+      const apk = path.join(mobileDir, 'build', 'app', 'outputs', 'flutter-apk', 'app-debug.apk');
       if (!fs.existsSync(apk)) {
-        console.log('APK not found. Building first...');
-        await run(gradlew, ['assembleDebug'], androidDir);
+        console.log('Debug APK not found. Building first...');
+        await runFlutter(['build', 'apk', '--debug', ...dartDefineArgs()]);
       }
       console.log('Installing to connected Android device via adb...');
-      await run('adb', ['install', '-r', apk]);
-      console.log('\nInstalled successfully! Launch PhotoScout on your device.');
+      await run('adb', ['install', '-r', apk], root);
+      console.log('\nInstalled PhotoScout on connected Android device.');
+    } else if (action === 'run') {
+      await runFlutter(['run', ...dartDefineArgs()]);
     } else {
-      console.error(`Unknown action: ${action}`);
+      console.error(`Unknown Android action: ${action}`);
       process.exit(1);
     }
-  } else if (target === 'ios') {
+    return;
+  }
+
+  if (target === 'ios') {
     if (process.platform !== 'darwin') {
-      console.log('Building iOS natively requires macOS and Xcode.');
-      console.log('Note: GitHub Actions (.github/workflows/mobile.yml) builds iOS IPAs in the cloud automatically!');
+      console.log('Building iOS binaries requires macOS and Xcode.');
+      console.log('GitHub Actions (.github/workflows/mobile.yml) builds PhotoScout-unsigned.ipa on macos-14.');
       return;
     }
-    const iosDir = path.join(root, 'ios');
-    console.log('Building iOS unsigned app...');
-    await run('xcodebuild', [
-      'clean', 'build',
-      '-project', 'PhotoScout.xcodeproj',
-      '-scheme', 'PhotoScout',
-      '-configuration', 'Release',
-      '-destination', 'generic/platform=iOS',
-      '-derivedDataPath', 'build',
-      'CODE_SIGNING_ALLOWED=NO',
-      'CODE_SIGNING_REQUIRED=NO'
-    ], iosDir);
-    console.log('\nSuccess! iOS build output is in ios/build');
-  } else {
-    console.error(`Unknown target: ${target}`);
-    process.exit(1);
+    console.log('Building unsigned Flutter iOS release app...');
+    await runFlutter(['build', 'ios', '--release', '--no-codesign', ...dartDefineArgs()]);
+    console.log('\nSuccess! iOS build output is in mobile/build/ios/iphoneos/Runner.app');
+    return;
   }
+
+  console.error(`Unknown target: ${target}. Expected android | ios | analyze | test`);
+  process.exit(1);
 }
 
 main().catch((err) => {
