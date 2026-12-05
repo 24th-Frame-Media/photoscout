@@ -2,7 +2,7 @@ import { loadRoads, type RoadsStatus } from '../map/roadQuality';
 import ActivityLog from '../components/ActivityLog.js';
 import { logActivity, logSuccessIfNews } from '../activity.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { GeoJSONSource, LngLatBounds, Map as MlMap, MapMouseEvent, Marker, NavigationControl, Point, Popup, ScaleControl, setWorkerUrl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -61,6 +61,30 @@ import {
   updateSelectedBearingProjection,
 } from '../map/sunAnchor.js';
 import { insertVertexOnNearestSegment, moveOutlineVertex, PlaceOutlineVertexMarkers } from '../map/placeOutlineEdit.js';
+
+const CANDIDATE_CHIP_LIMIT = 12;
+
+/** A candidate source as a reader knows it. */
+function candidateSourceLabel(source: string): string {
+  if (source === 'osm') return 'OpenStreetMap';
+  if (source === 'commons') return 'Wikimedia Commons';
+  return source;
+}
+
+/** Consolidated kinds + tags as chip labels, deduped and capped so a group stays readable. */
+function candidateChipLabels(c: Candidate): { labels: string[]; more: number } {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  const add = (label: string) => {
+    const key = label.toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    labels.push(label);
+  };
+  for (const kind of c.kinds ?? []) add(kind);
+  for (const [k, v] of Object.entries(c.tags ?? {})) add(`${k}=${v}`);
+  return { labels: labels.slice(0, CANDIDATE_CHIP_LIMIT), more: Math.max(0, labels.length - CANDIDATE_CHIP_LIMIT) };
+}
 
 type Selection = { type: 'spot' | 'place' | 'candidate' | 'route'; id: string } | null;
 type Editing = { type: 'spot'; draft: SpotDraft } | { type: 'place'; draft: PlaceDraft } | { type: 'route'; draft: RouteDraft } | null;
@@ -144,6 +168,7 @@ export default function MapPage({ user }: { user: User | null }) {
   const [centre, setCentre] = useState({ lat: -33.419, lng: 149.577 });
   const [view, setView] = useState(0); // bumps on moveend, for zoom-scaled geometry and shadows
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const initialMapPoint = useRef(params.has('lat') && params.has('lng') && Number.isFinite(Number(params.get('lat'))) && Number.isFinite(Number(params.get('lng'))) && Math.abs(Number(params.get('lat'))) <= 90 && Math.abs(Number(params.get('lng'))) <= 180
     ? { lat: Number(params.get('lat')), lng: Number(params.get('lng')) } : null);
   const { time, setTime } = useMapTime();
@@ -590,6 +615,7 @@ export default function MapPage({ user }: { user: User | null }) {
   const selectedSpot = selected?.type === 'spot' ? spots.find((s) => s.id === selected.id) : undefined;
   const selectedPlace = selected?.type === 'place' ? places.find((p) => p.id === selected.id) : undefined;
   const selectedCandidate = selected?.type === 'candidate' ? candidates.find((c) => c.id === selected.id) : undefined;
+  const candidateChips = selectedCandidate ? candidateChipLabels(selectedCandidate) : null;
   const selectedRoute = selected?.type === 'route' ? routes.find((r) => r.id === selected.id) : undefined;
   const routeDraft = editing?.type === 'route' ? editing.draft : null;
   const routeDraftRef = useRef<RouteDraft | null>(null);
@@ -1068,9 +1094,18 @@ export default function MapPage({ user }: { user: User | null }) {
         .then((zoom) => map.easeTo({ center: (hit.geometry as GeoJSON.Point).coordinates as [number, number], zoom }));
       return;
     }
-    if (hit.layer.id === 'event-points') {
-      const ev = eventFeed.events?.find((x) => x.group === hit.properties?.group);
-      if (ev) showEventPopup(map, (hit.geometry as GeoJSON.Point).coordinates as [number, number], ev, () => setOpenEvent(ev.group));
+    if (hit.layer.id === 'event-points' || hit.layer.id === 'event-stack-label') {
+      const at = (hit.geometry as GeoJSON.Point).coordinates as [number, number];
+      const props = hit.properties ?? {};
+      const ids = eventGroupIds(props);
+      const atSpot = ids.map((g) => eventFeed.events?.find((x) => x.group === g)).filter((ev): ev is EventItem => !!ev);
+      if (atSpot.length > 1) {
+        showEventStackPopup(map, at, atSpot, (group) => setOpenEvent(group),
+          () => navigate(`/events?at=${at[1].toFixed(5)},${at[0].toFixed(5)}&radius=150`));
+      } else {
+        const ev = eventFeed.events?.find((x) => x.group === props.group) ?? atSpot[0];
+        if (ev) showEventPopup(map, at, ev, () => setOpenEvent(ev.group));
+      }
       return;
     }
     if (FIRE_LAYERS.includes(hit.layer.id)) {
@@ -1258,7 +1293,7 @@ export default function MapPage({ user }: { user: User | null }) {
   }
 
   async function promoteCandidate(c: Candidate) {
-    const spot = await api.promoteCandidate(c.id);
+    const spot = await api.promoteCandidates(c.ids?.length ? c.ids : [c.id]);
     await reload();
     setSelected({ type: 'spot', id: spot.id });
   }
@@ -1504,9 +1539,21 @@ export default function MapPage({ user }: { user: User | null }) {
           {!editing && selectedCandidate && (
             <>
               <h2>{selectedCandidate.name || 'Unnamed candidate'}</h2>
-              <p className="hint">OpenStreetMap · {selectedCandidate.source}/{selectedCandidate.ref}</p>
-              {Object.keys(selectedCandidate.tags).length > 0 && (
-                <div className="chiprow">{Object.entries(selectedCandidate.tags).map(([k, v]) => <span key={k} className="chip">{k}={v}</span>)}</div>
+              <p className="hint">
+                {(() => {
+                  const sources = (selectedCandidate.sources?.length ? selectedCandidate.sources : [selectedCandidate.source])
+                    .map(candidateSourceLabel)
+                    .join(' + ');
+                  return selectedCandidate.count && selectedCandidate.count > 1
+                    ? `${sources} · ${selectedCandidate.count} candidates at this spot`
+                    : `${sources} · ${selectedCandidate.ref}`;
+                })()}
+              </p>
+              {candidateChips && (candidateChips.labels.length > 0 || candidateChips.more > 0) && (
+                <div className="chiprow">
+                  {candidateChips.labels.map((label, i) => <span key={i} className="chip">{label}</span>)}
+                  {candidateChips.more > 0 && <span className="chip">+{candidateChips.more} more</span>}
+                </div>
               )}
               {user && (
                 <LocationAiCard
@@ -1610,6 +1657,49 @@ function showEventPopup(map: MlMap, at: [number, number], ev: EventItem, onOpen:
     + (place ? `<br/><span>${popupSvg('pin', 14)} ${escapeHtml(place)}</span>` : '')
     + '<br/><button class="popup-follow" type="button">Details</button>';
   openPopup(map, at, html, onOpen);
+}
+
+/** The group ids stored on an event feature (a stack carries all of them). */
+function eventGroupIds(props: Record<string, unknown> | null | undefined): string[] {
+  try {
+    const parsed = JSON.parse(String(props?.groups ?? '[]'));
+    return Array.isArray(parsed) ? parsed.filter((g): g is string => typeof g === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Popup for a spot that more than one event shares: each event's time and title opens it, and the
+ * link hands the whole spot to the Events page. `at` is [lng, lat], the shape of a point's coordinates.
+ */
+function showEventStackPopup(
+  map: MlMap, at: [number, number], events: EventItem[],
+  onOpenEvent: (group: string) => void, onSeeAll: () => void,
+) {
+  const rows = events.map((ev, i) =>
+    `<li><button type="button" class="eventstack__row" data-index="${i}">`
+    + `<span class="eventstack__time">${escapeHtml(formatWhen(ev))}</span>`
+    + `<span class="eventstack__title">${escapeHtml(decodeEntities(ev.title))}</span></button></li>`).join('');
+  const href = `/events?at=${at[1].toFixed(5)},${at[0].toFixed(5)}&radius=150`;
+  const html = `<div class="eventstack"><div class="eventstack__head">${events.length} events at this spot</div>`
+    + `<ul class="eventstack__list">${rows}</ul>`
+    + `<a class="eventstack__all" href="${escapeHtml(href)}">See all ${events.length} at this spot</a></div>`;
+  const popup = openPopup(map, at, html);
+  const root = popup.getElement();
+  root?.querySelectorAll<HTMLButtonElement>('.eventstack__row').forEach((button) => {
+    button.addEventListener('click', () => {
+      const ev = events[Number(button.dataset.index)];
+      if (!ev) return;
+      popup.remove();
+      onOpenEvent(ev.group);
+    });
+  });
+  root?.querySelector('.eventstack__all')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    popup.remove();
+    onSeeAll();
+  });
 }
 
 function showFirePopup(map: MlMap, at: [number, number], p: Record<string, any>) {

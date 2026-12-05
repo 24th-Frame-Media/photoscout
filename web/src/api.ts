@@ -296,6 +296,10 @@ export interface EventItem {
   venueName: string;
   address: string;
   locality: string;
+  /** The town the server worked out, when the payload carries one. */
+  place?: string;
+  /** The area the event was filed under, when the payload carries one. */
+  area?: string;
   lat: number | null;
   lng: number | null;
   imageUrl: string;
@@ -333,6 +337,35 @@ export interface EventItem {
   isGoing?: boolean;
   /** The cruise of a community event, without its line (see Cruise). */
   cruise?: Cruise | null;
+}
+
+export type ShootStatus = 'planned' | 'booked' | 'done' | 'cancelled';
+
+/** A shoot on the diary: when you are out with the camera, and where. */
+export interface Shoot {
+  id: string;
+  spotId: string | null;
+  title: string;
+  notes: string;
+  startTime: string;
+  endTime: string | null;
+  status: ShootStatus;
+  lat: number | null;
+  lng: number | null;
+  spotName: string;
+}
+
+/** What the dialog sends; everything but the title and the start has a default. */
+export interface ShootInput {
+  title: string;
+  startTime: string;
+  endTime?: string | null;
+  notes?: string;
+  status?: ShootStatus;
+  spotId?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  spotName?: string;
 }
 
 export type RsvpStatus = 'going' | 'interested';
@@ -375,7 +408,7 @@ export interface SpotSuggestion extends SpotSuggestionInput {
 }
 export interface EventState { starred: boolean; hidden: boolean }
 
-export interface Candidate { id: string; source: string; ref: string; name: string; lat: number; lng: number; tags: Record<string, string>; fetchedAt: string; aiEnrichment?: LocationEnrichment }
+export interface Candidate { id: string; source: string; ref: string; name: string; lat: number; lng: number; tags: Record<string, string>; fetchedAt: string; aiEnrichment?: LocationEnrichment; ids?: string[]; refs?: string[]; sources?: string[]; count?: number; kinds?: string[] }
 export interface CommonsImage {
   title: string;
   pageUrl: string;
@@ -740,10 +773,32 @@ export const api = {
     fetch(`/api/events/${encodeURIComponent(group)}/state`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(state) })
       .then((r) => json<EventState & { group: string }>(r)),
 
+  // --- shoots (the signed-in user's own diary) ---
+  shoots: (from?: string, to?: string) => {
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    const qs = params.toString();
+    return fetch(`/api/shoots${qs ? `?${qs}` : ''}`)
+      .then((r) => json<{ shoots: Shoot[] }>(r))
+      .then((r) => r.shoots);
+  },
+  createShoot: (input: ShootInput) =>
+    fetch('/api/shoots', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(input) })
+      .then((r) => json<{ shoot: Shoot }>(r))
+      .then((r) => r.shoot),
+  updateShoot: (id: string, input: ShootInput) =>
+    fetch(`/api/shoots/${encodeURIComponent(id)}`, { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify(input) })
+      .then((r) => json<{ shoot: Shoot }>(r))
+      .then((r) => r.shoot),
+  deleteShoot: (id: string) =>
+    fetch(`/api/shoots/${encodeURIComponent(id)}`, { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
+
   // --- candidates + Commons + AI enrichment ---
   candidates: (bbox?: string) => fetch(`/api/candidates${bbox ? `?bbox=${bbox}` : ''}`).then((r) => json<Candidate[]>(r)),
   roads: (cell: string) => fetch(`/api/roads?cell=${cell}`).then((r) => json<GeoJSON.FeatureCollection>(r)),
   promoteCandidate: (id: string) => fetch(`/api/candidates/${id}/promote`, { method: 'POST' }).then((r) => json<Spot>(r)),
+  promoteCandidates: (ids: string[]) => fetch('/api/candidates/promote', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ ids }) }).then((r) => json<Spot>(r)),
   enrichSpot: (id: string, apply = false) =>
     fetch(`/api/spots/${encodeURIComponent(id)}/enrich`, {
       method: 'POST',

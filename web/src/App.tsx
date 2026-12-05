@@ -17,8 +17,8 @@ import Calendar from './pages/Calendar.js';
 import CommunityEventForm from './pages/CommunityEventForm.js';
 import Moderation from './pages/Moderation.js';
 
-/** First-class pillars in the top bar: Map, Spots, Events, and Plan shoot; tools sit under your account. */
-const NAV = [['/', 'Map'], ['/spots', 'Spots'], ['/events', 'Events'], ['/plan', 'Plan shoot']] as const;
+/** First-class pillars in the top bar: Map, Spots, Events, Calendar, and Plan shoot; tools sit under your account. */
+const NAV = [['/', 'Map'], ['/spots', 'Spots'], ['/events', 'Events'], ['/calendar', 'Calendar'], ['/plan', 'Plan shoot']] as const;
 const MORE = [['/import', 'Import / export'], ['/settings', 'Settings']] as const;
 
 export default function App() {
@@ -140,7 +140,7 @@ export default function App() {
         <Route path="/events/:group" element={<Events user={user} />} />
         <Route path="/moderation" element={<Moderation user={user} />} />
         <Route path="/calendar" element={<Calendar user={user} />} />
-        <Route path="/plan" element={<PlanShoot />} />
+        <Route path="/plan" element={<PlanShoot user={user} />} />
         <Route path="/trip" element={<Navigate to={`/plan${location.search}`} replace />} />
         <Route path="/import" element={<ImportExport />} />
         <Route path="/privacy" element={<Legal page="privacy" />} />

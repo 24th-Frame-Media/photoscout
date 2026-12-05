@@ -228,6 +228,25 @@ CREATE INDEX IF NOT EXISTS idx_spots_place ON spots(place_id);
 CREATE INDEX IF NOT EXISTS idx_spots_latlng ON spots(lat, lng);
 CREATE INDEX IF NOT EXISTS idx_spots_source ON spots(source, source_ref);
 
+-- A private, per-user plan: where and when somebody means to shoot. The spot's
+-- name and position are copied in, so the shoot survives the spot being deleted.
+CREATE TABLE IF NOT EXISTS shoots (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  spot_id TEXT REFERENCES spots(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  start_time TEXT NOT NULL,
+  end_time TEXT,
+  status TEXT NOT NULL DEFAULT 'planned',
+  lat REAL,
+  lng REAL,
+  spot_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shoots_owner_start ON shoots(owner_id, start_time);
+
 CREATE TABLE IF NOT EXISTS photos (
   id TEXT PRIMARY KEY,
   spot_id TEXT NOT NULL,

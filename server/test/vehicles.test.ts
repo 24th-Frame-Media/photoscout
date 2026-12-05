@@ -36,6 +36,17 @@ test('detectVehicleProfile identifies motorsport disciplines and vehicle types',
   assert.ok(offroad.vehicles.includes('Classic & Muscle'));
 });
 
+test('a street meet is a Cars & Coffee gathering, not drag racing', () => {
+  const meet = detectVehicleProfile(
+    'Bathurst Street Meet Catch Up',
+    'A casual catch up for local cars.',
+    'Bathurst',
+    'Cars & bikes',
+  );
+  assert.ok(meet.disciplines.includes('Cars & Coffee'));
+  assert.ok(!meet.disciplines.includes('Drag & Roll Racing'));
+});
+
 test('detectVehicleProfile ignores political rallies when not automotive', () => {
   const civic = detectVehicleProfile(
     'Town Hall Climate Rally & Community March',

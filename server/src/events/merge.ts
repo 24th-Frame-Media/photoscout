@@ -420,8 +420,10 @@ export function chooseFields(given: EventRow[]): ChosenFields {
           const guess = (r.onnx_category ?? '').trim();
           // The local model's fallback is "Event" with low confidence on most
           // things it has not really classified. It must not overwrite a
-          // source that said "Motorsport" or "Markets".
-          return guess && guess.toLowerCase() !== 'event' ? guess : '';
+          // source that said "Motorsport" or "Markets", and a guess it flagged
+          // as uncertain or made no case for falls through to the source.
+          const confident = r.onnx_uncertain !== 1 && (r.onnx_category_conf ?? 0) >= 0.35;
+          return confident && guess && guess.toLowerCase() !== 'event' ? guess : '';
         }, () => str((r) => r.category))
       ),
     priceText:

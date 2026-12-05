@@ -60,11 +60,32 @@ export interface Filters {
   showHidden: boolean;
   starredOnly: boolean;
   sort: SortKey;
+  /** Only events within `radiusM` of this spot, from a map link's `?at=lat,lng`. */
+  at?: { lat: number; lng: number; radiusM: number };
 }
 
 export const DEFAULT_FILTERS: Filters = {
   dateChip: 'all', categories: [], subcategories: [], places: [], search: '', hideOnline: true, source: '', recentOnly: false, showHidden: false, starredOnly: false, sort: 'date',
 };
+
+/** How far around `?at=` an event counts as being at that spot, unless the link says otherwise. */
+export const DEFAULT_AT_RADIUS_M = 150;
+
+/**
+ * The spot filter from an address's `at=lat,lng` and optional `radius` (metres), or null when it
+ * is missing or not a position. A radius that is not a positive number falls back to 150 m.
+ */
+export function parseAtSpot(value: unknown, radius?: unknown): Filters['at'] | null {
+  if (typeof value !== 'string' || !value) return null;
+  const parts = value.split(',');
+  if (parts.length !== 2) return null;
+  const lat = Number(parts[0]);
+  const lng = Number(parts[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  const r = radius == null || radius === '' ? NaN : Number(radius);
+  const radiusM = Number.isFinite(r) && r > 0 ? Math.min(r, 50_000) : DEFAULT_AT_RADIUS_M;
+  return { lat, lng, radiusM };
+}
 
 /** Where "nearby" and "nearest" are measured from: the areas the app looks around, the first being home. */
 export type Geo = { home: Area; areas: Area[] };
@@ -105,10 +126,19 @@ export function loadFilters(): Filters {
       showHidden: bool(saved.showHidden, d.showHidden),
       starredOnly: bool(saved.starredOnly, d.starredOnly),
       sort: SORTS.includes(saved.sort as SortKey) ? (saved.sort as SortKey) : d.sort,
+      ...atFilterOf(saved.at),
     };
   } catch {
     return DEFAULT_FILTERS;
   }
+}
+
+/** A saved `at` is kept only while it still names a position; a junk one is dropped, never carried into a filter. */
+function atFilterOf(saved: unknown): Pick<Filters, 'at'> {
+  if (!saved || typeof saved !== 'object') return {};
+  const { lat, lng, radiusM } = saved as { lat?: unknown; lng?: unknown; radiusM?: unknown };
+  const at = parseAtSpot(`${lat},${lng}`, radiusM);
+  return at ? { at } : {};
 }
 
 export function saveFilters(f: Filters): void {
@@ -166,13 +196,16 @@ export function placeLabel(ev: EventItem): string {
   const venue = (ev.venueName || '').trim();
   const startsWithNumber = /^\d/.test(venue.split(',')[0].trim());
   if (venue && !startsWithNumber) return venue;
-  return (ev.locality || venue || ev.address || '').trim();
+  return (ev.place || ev.locality || venue || ev.address || '').trim();
 }
 
 const hasCoords = (ev: EventItem): ev is EventItem & { lat: number; lng: number } => ev.lat != null && ev.lng != null;
 
 /** Inside one of the areas that look for events (or home, when none is switched on). */
 function isNearby(ev: EventItem, geo: Geo | null): boolean {
+  // The engine already worked out the area, so its answer stands even when the
+  // coordinates are missing. Community events have no area and fall through.
+  if (ev.area) return true;
   if (!geo || !hasCoords(ev)) return false;
   // Home is an area too: the engine always searches it. Treating it as a
   // fallback only when no extra areas exist made Bathurst events "elsewhere"
@@ -186,7 +219,7 @@ function inPlace(ev: EventItem, choice: string, geo: Geo | null): boolean {
   if (choice === NEARBY) return isNearby(ev, geo);
   if (choice === UNKNOWN) return !hasCoords(ev) && !placeLabel(ev);
   if (choice === ELSEWHERE) return !isNearby(ev, geo) && (hasCoords(ev) || Boolean(placeLabel(ev)));
-  return ev.locality === choice;
+  return ev.place === choice || ev.locality === choice;
 }
 
 /**
@@ -201,7 +234,8 @@ export function placesOf(events: EventItem[], geo: Geo | null): {
   for (const ev of events) {
     if (isNearby(ev, geo)) {
       nearby++;
-      if (ev.locality) counts.set(ev.locality, (counts.get(ev.locality) ?? 0) + 1);
+      const town = ev.place || ev.locality;
+      if (town) counts.set(town, (counts.get(town) ?? 0) + 1);
     } else if (inPlace(ev, UNKNOWN, geo)) unknown++;
     else elsewhere++;
   }
@@ -221,6 +255,10 @@ export function applyFilters(events: EventItem[], f: Filters, now = new Date(), 
     if (f.categories.length && !f.categories.includes(ev.category)) return false;
     if (f.subcategories.length && !f.subcategories.includes(ev.subcategory ?? '')) return false;
     if (f.places.length && !f.places.some((p) => inPlace(ev, p, geo))) return false;
+    if (f.at) {
+      if (ev.lat == null || ev.lng == null) return false;
+      if (haversineKm(f.at.lat, f.at.lng, ev.lat, ev.lng) * 1000 > f.at.radiusM) return false;
+    }
     if (window) {
       const t = new Date(ev.startTime);
       if (t < window[0] || t >= window[1]) return false;

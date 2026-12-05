@@ -84,7 +84,7 @@ tasks.register({
 tasks.register({
   name: 'candidates',
   label: 'Candidate spots',
-  description: 'Pull viewpoints, ruins and other OpenStreetMap points of interest for the configured areas.',
+  description: 'Pull photogenic OpenStreetMap features and clusters of geotagged Wikimedia Commons photos for the configured areas.',
   schedule: '0 4 * * 2', // Tuesday 4am, off rail-network's hour
   intervalMinutes: () => 7 * 24 * 60,
   enabled: () => true,

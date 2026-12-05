@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CommunityEvent, EventItem } from '../src/api.js';
 import {
-  applyFilters, categoriesOf, COMMUNITY_CATEGORY, communityToItem, dateWindow, DEFAULT_FILTERS, dayKey, ELSEWHERE, type Filters, foldSeries, loadFilters, NEARBY, placeLabel, placesOf, saveFilters, UNKNOWN, formatWhen, groupByDay, isMultiDay, isOver, mergeEvents, multiDaySpan, isRecent, sourcesOf
+  applyFilters, categoriesOf, COMMUNITY_CATEGORY, communityToItem, dateWindow, DEFAULT_AT_RADIUS_M, DEFAULT_FILTERS, dayKey, ELSEWHERE, type Filters, foldSeries, loadFilters, NEARBY, parseAtSpot, placeLabel, placesOf, saveFilters, UNKNOWN, formatWhen, groupByDay, isMultiDay, isOver, mergeEvents, multiDaySpan, isRecent, sourcesOf
 } from '../src/events.js';
 import { eventsGeoJSON } from '../src/map/layers.js';
+import { groupEventsByPlace } from '../src/map/eventStacks.js';
 import { categoryOf } from '../src/map/legend.js';
 
 // Wednesday 9 January 2030, noon. Every date below is built in local time, as the page reads them.
@@ -13,7 +14,7 @@ const at = (day: number, hour = 10, month = 0) => new Date(2030, month, day, hou
 
 function event(group: string, over: Partial<EventItem> = {}): EventItem {
   return {
-    group, title: `Event ${group}`, description: '', startTime: at(10), endTime: null, venueName: '', address: '', locality: '',
+    group, title: `Event ${group}`, description: '', startTime: at(10), endTime: null, venueName: '', address: '', locality: '', place: '', area: '',
     lat: null, lng: null, imageUrl: '', category: '', priceText: '', isOnline: false, dateOnly: false, photoScore: 0,
     series: '', url: '', sources: [], foundAt: null, starred: false, hidden: false, ...over,
   };
@@ -115,8 +116,64 @@ test('eventsGeoJSON: only events with a position that are still to come and not 
   assert.equal(fc.type, 'FeatureCollection');
   assert.deepEqual(fc.features.map((f) => f.id), ['shown', 'zero'], '0,0 is a position, not a missing one');
   assert.deepEqual(fc.features[0].geometry, { type: 'Point', coordinates: [149.5, -33.4] });
-  assert.deepEqual(fc.features[0].properties, { group: 'shown', title: 'Panorama', category: 'Motorsport' });
+  assert.deepEqual(fc.features[0].properties, {
+    group: 'shown', title: 'Panorama', count: 1, groups: '["shown"]', category: 'Motorsport', lat: -33.4, lng: 149.5,
+  });
   assert.deepEqual(eventsGeoJSON([], NOW.getTime()).features, []);
+});
+
+test('groupEventsByPlace: one stack per spot, led by the starred then going then best-scoring then soonest event', () => {
+  const spot = { lat: -33.42, lng: 149.58 };
+  const groups = groupEventsByPlace([
+    event('plain', { ...spot, startTime: at(10, 9) }),
+    event('starred', { ...spot, startTime: at(12), photoScore: 1, starred: true }),
+    event('going', { ...spot, startTime: at(10, 8), myRsvp: 'going' }),
+    event('best', { ...spot, startTime: at(13), photoScore: 8 }),
+    event('soonest', { ...spot, startTime: at(10, 6) }),
+    event('elsewhere', { lat: -33.5, lng: 149.7 }),
+    event('unplaced'),
+    event('hidden', { ...spot, hidden: true }),
+    event('over', { ...spot, startTime: at(8, 10), endTime: at(8, 12) }),
+  ], NOW.getTime());
+
+  assert.deepEqual(groups.map((g) => g.key), ['-33.42000,149.58000', '-33.50000,149.70000']);
+  const stack = groups[0];
+  assert.equal(stack.count, 5);
+  assert.equal(stack.lead.group, 'starred');
+  assert.equal(groupEventsByPlace([event('a', { ...spot, myRsvp: 'going' }), event('b', { ...spot, photoScore: 9 })], NOW.getTime())[0].lead.group, 'a');
+  assert.equal(groupEventsByPlace([event('a', { ...spot, photoScore: 4 })], NOW.getTime())[0].lead.group, 'a');
+  assert.equal(groupEventsByPlace([event('a', { ...spot }), event('b', { ...spot })], NOW.getTime())[0].lead.group, 'a', 'ties keep the earlier start / input order');
+
+  const fc = eventsGeoJSON([
+    event('lead', { ...spot, starred: true, title: 'Lead' }),
+    event('other', { ...spot, startTime: at(11), title: 'Other' }),
+  ], NOW.getTime());
+  assert.equal(fc.features.length, 1, 'one feature for the spot, not one per event');
+  assert.deepEqual(fc.features[0].properties, {
+    group: 'lead', title: 'Lead', count: 2, groups: '["lead","other"]', category: '', lat: -33.42, lng: 149.58,
+  });
+  assert.deepEqual(fc.features[0].geometry, { type: 'Point', coordinates: [149.58, -33.42] });
+});
+
+test('applyFilters: at filters to a radius and drops events with no position', () => {
+  const spot = { lat: -33.42, lng: 149.58 };
+  const list = [
+    event('here', { lat: spot.lat + 0.0005, lng: spot.lng }),
+    event('far', { lat: spot.lat + 0.01, lng: spot.lng }),
+    event('nowhere'),
+    event('hidden', { lat: spot.lat, lng: spot.lng, hidden: true }),
+  ];
+  assert.deepEqual(groups(applyFilters(list, { ...DEFAULT_FILTERS, at: { ...spot, radiusM: 150 } }, NOW)), ['here']);
+  assert.deepEqual(groups(applyFilters(list, { ...DEFAULT_FILTERS, at: { ...spot, radiusM: 1500 } }, NOW)), ['here', 'far']);
+
+  assert.deepEqual(parseAtSpot('-33.42,149.58'), { lat: -33.42, lng: 149.58, radiusM: DEFAULT_AT_RADIUS_M });
+  assert.deepEqual(parseAtSpot('-33.42,149.58', '500'), { lat: -33.42, lng: 149.58, radiusM: 500 });
+  assert.deepEqual(parseAtSpot('-33.42,149.58', 'soon'), { lat: -33.42, lng: 149.58, radiusM: DEFAULT_AT_RADIUS_M });
+  assert.equal(parseAtSpot(''), null);
+  assert.equal(parseAtSpot('nonsense'), null);
+  assert.equal(parseAtSpot('1,2,3'), null);
+  assert.equal(parseAtSpot('91,0'), null);
+  assert.equal(parseAtSpot('0,181'), null);
 });
 
 test('the legend groups the event layers under Events', () => {
@@ -214,6 +271,16 @@ test('filters: hide online, nearby, elsewhere, unknown and towns (single and mul
   assert.deepEqual([counts.nearby, counts.elsewhere, counts.unknown], [2, 2, 1], 'the online one has a name only, so it is elsewhere');
 });
 
+test('the place the engine worked out stands in for an empty locality', () => {
+  const meet = event('meet', {
+    title: 'Bathurst Street Meet Catch Up', locality: '', place: 'Bathurst', area: 'Bathurst', lat: -33.421579, lng: 149.62278,
+  });
+  const list = [meet];
+  assert.deepEqual(groups(applyFilters(list, { ...DEFAULT_FILTERS, places: ['Bathurst'] }, NOW, GEO)), ['meet'], 'the town filter finds it');
+  assert.deepEqual(placesOf(list, GEO).places, [{ name: 'Bathurst', count: 1 }], 'the town is offered with its count');
+  assert.equal(placeLabel(meet), 'Bathurst', 'the heading names the town, not an empty locality');
+});
+
 test('community events keep working under every sort and filter', () => {
   const merged = mergeEvents(sortList(), [community('c', { startTime: at(10, 9), lat: -33.43, lng: 149.57 })]);
   for (const sort of ['date', 'photo', 'distance', 'place'] as const) {
@@ -243,6 +310,10 @@ test('loadFilters: defaults on nothing or junk, keeps what is valid, migrates si
     assert.deepEqual(loadFilters(), { ...DEFAULT_FILTERS, categories: ['Market'], starredOnly: true });
     store.set('photoscout.eventFilters', JSON.stringify({ categories: ['Market', 42, '', 'Air'], places: [NEARBY, null, 'Bathurst'] }));
     assert.deepEqual(loadFilters(), { ...DEFAULT_FILTERS, categories: ['Market', 'Air'], places: [NEARBY, 'Bathurst'] });
+    store.set('photoscout.eventFilters', JSON.stringify({ at: { lat: -33.42, lng: 149.58, radiusM: 300 } }));
+    assert.deepEqual(loadFilters(), { ...DEFAULT_FILTERS, at: { lat: -33.42, lng: 149.58, radiusM: 300 } });
+    store.set('photoscout.eventFilters', JSON.stringify({ at: { lat: 'x', lng: 149.58 } }));
+    assert.deepEqual(loadFilters(), DEFAULT_FILTERS, 'a junk spot is dropped, not carried into a filter');
     const chosen: Filters = { ...DEFAULT_FILTERS, sort: 'place', places: [NEARBY, 'Bathurst'], categories: ['Market', 'Motorsport'], hideOnline: false, dateChip: 'week' };
     saveFilters(chosen);
     assert.deepEqual(loadFilters(), chosen);

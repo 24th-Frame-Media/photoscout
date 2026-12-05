@@ -1,6 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapCandidateElements } from '../src/sources/osm.js';
+import { candidatesQuery, mapCandidateElements } from '../src/sources/osm.js';
+
+const BBOX = { south: -34.1, west: 150.9, north: -33.7, east: 151.4 };
+
+test('candidatesQuery: one bounded Overpass query with broadened photogenic tags', () => {
+  const query = candidatesQuery([BBOX]);
+
+  for (const needle of [
+    '["tourism"~"^(viewpoint|attraction|artwork|museum|gallery)$"]',
+    '["historic"~"^(ruins|monument|memorial|castle|fort|archaeological_site)$"]',
+    '["man_made"~"^(lighthouse|silo|water_tower|bridge|tower|observation_tower)$"]',
+    '["natural"~"^(peak|waterfall|arch)$"]',
+    '["leisure"~"^(park|garden|nature_reserve)$"]',
+    '["amenity"="place_of_worship"]',
+    '["railway"="station"]["disused"]',
+  ]) {
+    assert.ok(query.includes(needle), `missing ${needle}`);
+  }
+
+  assert.equal((query.match(/\[out:json\]/g) ?? []).length, 1);
+  assert.ok(query.includes('out center tags;'));
+  assert.ok(!query.includes('highway'), 'generic highway clauses stay out');
+});
 
 test('mapCandidateElements: nodes and ways (via center), deduped by ref', () => {
   const elements = [
@@ -13,6 +35,7 @@ test('mapCandidateElements: nodes and ways (via center), deduped by ref', () => 
   assert.equal(rows.length, 2);
   assert.equal(rows[0].ref, 'node/1');
   assert.equal(rows[0].name, 'Sunset Point');
+  assert.equal(rows[0].tags.kind, 'viewpoint');
   assert.equal(rows[1].ref, 'way/2');
   assert.equal(rows[1].lat, -33.43);
 });

@@ -39,7 +39,7 @@ const TREE: Record<string, MainCategoryDef> = {
       { name: 'Swap meet', terms: ['swap meet', 'swapmeet', 'autojumble'] },
       { name: 'Show & shine', terms: ['show and shine', "show 'n' shine", 'show n shine', 'show & shine', 'concours', 'car show', 'bike show', 'truck show', 'ute show'] },
       { name: 'Auction', terms: ['auction'] },
-      { name: 'Car meet', terms: ['cars and coffee', 'cars & coffee', 'bikes and coffee', 'bikes & coffee', 'car meet', 'bike meet', 'cruise night', 'cruise-in', 'poker run', 'toy run', 'car club', 'cruise'] },
+      { name: 'Car meet', terms: ['cars and coffee', 'cars & coffee', 'bikes and coffee', 'bikes & coffee', 'car meet', 'bike meet', 'street meet', 'cruise night', 'cruise-in', 'poker run', 'toy run', 'car club', 'cruise'] },
       { name: '4x4 & off-road', terms: ['4x4', '4wd', 'overlander', 'off-road', 'off road'] },
       { name: 'Bikes', terms: ['motorcycle', 'motorbike', 'cafe racer', 'dirt bike', 'adventure bike', 'harley', 'v-twin'] },
     ],
@@ -212,7 +212,7 @@ export function refineCategory(category: string, subcategory: string, title = ''
   const text = `${title}\n${description}`;
   // A car or bike show is Cars & bikes, whatever a source called it. The
   // wording is specific enough not to catch the Royal Bathurst Show.
-  if (/\b(car|bike|motorcycle|motorbike|truck|ute|4wd|4x4|hot rod|classic car)\b[^.\n]{0,50}\b(show|meet|display|concours)\b|\b(show ?(?:and|&|'n'|n) ?shine|cars (?:and|&) coffee|car meet|bike meet|swap meet)\b/i.test(text)) {
+  if (/\b(car|bike|motorcycle|motorbike|truck|ute|4wd|4x4|hot rod|classic car)\b[^.\n]{0,50}\b(show|meet|display|concours)\b|\b(show ?(?:and|&|'n'|n) ?shine|cars (?:and|&) coffee|car meet|bike meet|street meet|swap meet)\b/i.test(text)) {
     return 'Cars & bikes';
   }
   if (category !== 'Event') return category;

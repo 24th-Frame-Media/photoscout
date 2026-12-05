@@ -8,6 +8,7 @@ test('cars and bikes split into the specific kind of gathering', () => {
   assert.equal(classifySubcategory('Cars & bikes', 'Bathurst Swap Meet'), 'Swap meet');
   assert.equal(classifySubcategory('Cars & bikes', 'Show and Shine'), 'Show & shine');
   assert.equal(classifySubcategory('Cars & bikes', 'Classic Car Auction'), 'Auction');
+  assert.equal(classifySubcategory('Cars & bikes', 'Bathurst Street Meet Catch Up', 'Casual catch up at 4WD Supacentre.'), 'Car meet');
 });
 
 test('motorsport splits race, track day, rally and drift', () => {
@@ -41,4 +42,5 @@ test('a car or bike show is Cars & bikes even if a source called it Arts & cultu
   assert.equal(refineCategory('Arts & culture', '', 'Bathurst Bike Show', 'A grassroots celebration'), 'Cars & bikes');
   assert.equal(refineCategory('Event', '', 'Cars and Coffee Bathurst'), 'Cars & bikes');
   assert.equal(refineCategory('Event', 'Show', 'Royal Bathurst Show', 'The district agricultural show'), 'Arts & culture');
+  assert.equal(refineCategory('Arts & culture', '', 'Bathurst Street Meet Catch Up', 'A casual catch up for local cars'), 'Cars & bikes');
 });

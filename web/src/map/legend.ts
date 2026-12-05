@@ -53,7 +53,7 @@ export const CATEGORIES: Category[] = [
     match: ids('spot-points', 'spot-label', 'spot-thumbs', 'place-spots', 'place-spots-label', 'place-spot-thumbs', 'clusters', 'cluster-count', 'place-fill', 'place-line') },
   { key: 'routes', label: 'Routes', group: 'Overlays', swatch: 'line', color: '#f97316', paintProp: 'line-color', defaultOn: true,
     match: ids('route-glow', 'route-casing', 'route-lines', 'route-arrows', 'route-staging-halo', 'route-staging') },
-  { key: 'sun', label: 'Sun/moon rays & light wedges', group: 'Overlays', swatch: 'line', color: '#ffd23f', defaultOn: true, match: ids('rays', 'wedges') },
+  { key: 'sun', label: 'Sun/moon rays & light wedges', group: 'Overlays', swatch: 'line', color: '#ffd23f', defaultOn: false, match: ids('rays', 'wedges') },
   { key: 'terrain', label: 'Relief & shadows', group: 'Overlays', swatch: 'fill', color: '#5a5f6e', defaultOn: true, match: ids('hillshade', 'terrain-shadow', 'shadows') },
   { key: 'imagery', label: 'Satellite', group: 'Overlays', swatch: 'fill', color: '#3b5a3a', defaultOn: false, match: ids('imagery') },
   { key: 'night-lights', label: 'Night lights', group: 'Overlays', swatch: 'fill', color: '#ffd23f', defaultOn: false, match: ids('night-lights') },
@@ -63,7 +63,7 @@ export const CATEGORIES: Category[] = [
   { key: 'planes', label: 'Planes', group: 'Overlays', swatch: 'glyph', glyph: '✈', color: '#dfe7ff', defaultOn: false, match: ids('planes', 'planes-proj', 'planes-ghost', 'planes-shadow', 'planes-label', 'planes-3d') },
   { key: 'cameras', label: 'Cameras', group: 'Overlays', swatch: 'camera', color: '#38bdf8', defaultOn: false, match: ids('camera-cones', 'cameras') },
   { key: 'fires', label: 'Fires', group: 'Overlays', swatch: 'dot', color: 'conic-gradient(#ef4444 0 33%, #f97316 0 66%, #eab308 0)', defaultOn: false, match: ids('fires-pts', 'fires-polys-line', 'fires-polys-fill') },
-  { key: 'events', label: 'Events', group: 'Overlays', swatch: 'dot', color: '#c084fc', defaultOn: true, match: ids('event-clusters', 'event-cluster-count', 'event-points') },
+  { key: 'events', label: 'Events', group: 'Overlays', swatch: 'dot', color: '#c084fc', defaultOn: true, match: ids('event-clusters', 'event-cluster-count', 'event-points', 'event-stack-label') },
   { key: 'road-quality', label: 'Road quality', group: 'Overlays', swatch: 'dot', color: 'conic-gradient(#22c55e 0 33%, #f59e0b 0 66%, #ef4444 0)', defaultOn: false, match: ids('road-quality') },
   { key: 'candidates', label: 'Candidates', group: 'Overlays', swatch: 'dot', color: '#6b7280', defaultOn: false, match: ids('candidates') },
 ];
@@ -99,17 +99,26 @@ export function swatchColor(cat: Category, layers: LegendLayer[]): string {
 
 export type Visibility = Record<string, boolean>;
 const KEY = 'ls.legend';
+/** Bumped when a saved set needs a one-time change: version 2 switched the sun overlay off. */
+export const VISIBILITY_VERSION = 2;
 export function defaultVisibility(): Visibility {
   return Object.fromEntries(CATEGORIES.map((c) => [c.key, c.defaultOn]));
 }
 export function loadVisibility(): Visibility {
   const v = defaultVisibility();
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as (Record<string, unknown> & { v?: unknown }) | null;
+    if (!saved || typeof saved !== 'object') return v;
     for (const k of Object.keys(v)) if (typeof saved[k] === 'boolean') v[k] = saved[k];
+    // Version 1 had no version and drew the rays by default. Turn them off once, keeping every other choice,
+    // then never again: turning them back on must survive the next visit.
+    if (saved.v !== VISIBILITY_VERSION) {
+      v.sun = false;
+      localStorage.setItem(KEY, JSON.stringify({ ...v, v: VISIBILITY_VERSION }));
+    }
   } catch { /* no storage */ }
   return v;
 }
 export function saveVisibility(v: Visibility) {
-  try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* no storage */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ ...v, v: VISIBILITY_VERSION })); } catch { /* no storage */ }
 }

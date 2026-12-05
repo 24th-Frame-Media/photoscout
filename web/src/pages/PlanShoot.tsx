@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, MarineData, Plane, Route, Settings, Spot, TrainPass } from '../api.js';
+import { api, MarineData, Plane, Route, Settings, Shoot, ShootInput, Spot, TrainPass, User } from '../api.js';
 import { destination, haversineKm } from '../map/geo.js';
-import { Alignment, alignments, moonPhase, nextGoodWindow, PHASE_LABEL, Phase, sunriseSunset } from '../map/sun.js';
+import { Alignment, alignments, moonPhase, nextGoodWindow, PHASE_LABEL, Phase, phaseAt, sunriseSunset } from '../map/sun.js';
 import { hhmm, hhmm24, ymd } from '../time.js';
 import DayStrip from '../components/DayStrip.js';
 import ViewPreview from '../components/ViewPreview.js';
@@ -17,6 +17,9 @@ import { MAP_CENTRE_KEY } from './MapPage.js';
 import SunBearingPlanner from '../components/SunBearingPlanner.js';
 import { routePlanAnchor } from '../map/routeGeometry.js';
 import { Moon, Plane as PlaneIcon, Sun, UiIcon } from '../components/UiIcon.js';
+import { useShoots } from '../useShoots.js';
+import ShootDialog from '../components/ShootDialog.js';
+import '../plan.css';
 
 const ALIGN_BONUS_H = 12;
 const CROWD_LOOKUP_CAP = 50; // ponytail: one Event Scout lookup per spot; fine at personal-app scale, cap avoids hammering it on a big radius
@@ -69,6 +72,20 @@ function tileUrl(lat: number, lng: number, z = 15) {
   return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
 }
 const CONF_COLOR = { high: 'var(--green)', medium: 'var(--accent)', low: 'var(--red)' } as const;
+
+/** What a shoot inherits from a target and one recommendation window. A route has no spot id. */
+function shootSeed(plan: Spot, start: Date, end: Date, spotId: string | null): Partial<Shoot> {
+  return {
+    title: `Shoot: ${plan.name}`,
+    spotId,
+    spotName: plan.name,
+    lat: plan.lat,
+    lng: plan.lng,
+    startTime: start.toISOString(),
+    endTime: end.toISOString(),
+    status: 'planned',
+  };
+}
 
 /** Per-hour cloud / rain / wind strip across one local day. */
 function WeatherStrip({ hourly, day }: { hourly: WeatherHour[]; day: Date }) {
@@ -129,7 +146,7 @@ function dayWeatherSummary(hourly: WeatherHour[] | null, day: Date): string | nu
   return `${avgCloud}% cloud · ${maxRain}% rain · ${tempStr}`;
 }
 
-export default function PlanShoot() {
+export default function PlanShoot({ user }: { user: User | null }) {
   const [params, setParams] = useSearchParams();
   const set = (patch: Record<string, string | null>) => setParams((p) => {
     const n = new URLSearchParams(p);
@@ -140,6 +157,7 @@ export default function PlanShoot() {
   const today = startOfDay(new Date());
   const fromDay = parseYmd(params.get('from')) ?? today;
   const days = Math.min(14, Math.max(1, Number(params.get('days')) || 7));
+  const rangeEnd = addDays(fromDay, days);
   const rawTab = params.get('tab');
   const tab: Tab = rawTab === 'weather' ? 'day' : rawTab === 'spots' ? 'rec' : (TABS.find((t) => t.key === rawTab)?.key ?? 'rec');
   const criteria = parseCriteria(params.get('crit')) ?? storedCriteria() ?? DEFAULT_CRITERIA;
@@ -155,6 +173,13 @@ export default function PlanShoot() {
   const [spotQuery, setSpotQuery] = useState('');
   const [copied, setCopied] = useState(false);
   const [browseOpen, setBrowseOpen] = useState(() => params.get('tab') === 'spots');
+
+  // --- scheduling ----------------------------------------------------------------------
+  const shootRange = useMemo(() => ({ from: fromDay.toISOString(), to: rangeEnd.toISOString() }), [fromDay.getTime(), rangeEnd.getTime()]);
+  const { shoots, create, update, remove, reload, error: shootsError } = useShoots(user, shootRange);
+  const [shootDialog, setShootDialog] = useState<{ initial: Partial<Shoot>; shoot?: Shoot } | null>(null);
+  const [added, setAdded] = useState<{ date: string } | null>(null);
+  const handledShootParam = useRef<string | null>(null);
 
   useEffect(() => {
     if (params.get('tab') === 'spots') {
@@ -214,6 +239,14 @@ export default function PlanShoot() {
   const routePlan = planRoute && routeAnchor ? { id: planRoute.id, name: planRoute.name, lat: routeAnchor.lat, lng: routeAnchor.lng, facingDeg: null, notes: planRoute.notes } as Spot : null;
   const plan = routePlan ?? (routeId ? null : spots?.find((s) => s.id === spotId) ?? (linkedSpot?.id === spotId ? linkedSpot : null) ?? rows[0]?.spot ?? null);
 
+  /** This target's shoots in the visible range, for the compact schedule list. */
+  const planShoots = useMemo(() => {
+    if (!plan) return [];
+    return shoots
+      .filter((s) => (s.spotId ? s.spotId === plan.id : s.spotName === plan.name))
+      .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+  }, [shoots, plan?.id, plan?.name]);
+
   // --- per-spot data -------------------------------------------------------------------
   const [terrain, setTerrain] = useState<ShadeTest | null | 'loading'>('loading');
   const [buildings, setBuildings] = useState<ShadeTest | null | 'loading'>('loading');
@@ -249,7 +282,6 @@ export default function PlanShoot() {
     fetchMarine(plan.lat, plan.lng).then((m) => live && setMarine(m)).catch(() => live && setMarine(null));
     return () => { live = false; };
   }, [plan?.id]);
-  const rangeEnd = addDays(fromDay, days);
   const trainHours = Math.min(14 * 24, Math.max(1, Math.ceil((rangeEnd.getTime() - Date.now()) / 3_600_000)));
   useEffect(() => {
     if (!plan) return;
@@ -297,6 +329,56 @@ export default function PlanShoot() {
   const focusRec = recs.find((r) => focus >= r.t && focus < r.end) ?? (selected ? null : recs[0]) ?? null;
   const focusWx = hourly ? weatherAt(hourly, focus) : null;
 
+  // --- schedule actions ----------------------------------------------------------------
+  const openShootFor = (start: Date, end: Date) => {
+    if (!plan) return;
+    setShootDialog({ initial: shootSeed(plan, start, end, routeId ? null : plan.id) });
+  };
+  const openFocusShoot = () => {
+    if (focusRec) openShootFor(focusRec.t, focusRec.end);
+    else openShootFor(focus, new Date(focus.getTime() + 3_600_000));
+  };
+  const openShootEdit = (shoot: Shoot) => setShootDialog({ initial: { ...shoot }, shoot });
+  const closeDialog = () => {
+    setShootDialog(null);
+    if (params.get('shoot')) set({ shoot: null });
+  };
+  const saveShoot = async (input: ShootInput) => {
+    if (shootDialog?.shoot) {
+      await update(shootDialog.shoot.id, input);
+    } else {
+      const created = await create(input);
+      setAdded({ date: ymd(new Date(created.startTime)) });
+    }
+    reload();
+  };
+  const deleteShoot = async () => {
+    if (!shootDialog?.shoot) return;
+    await remove(shootDialog.shoot.id);
+    reload();
+  };
+
+  // `?shoot=<id>` opens the editor once, from this range's list or from the whole diary.
+  const shootParam = params.get('shoot');
+  useEffect(() => { if (!shootParam) handledShootParam.current = null; }, [shootParam]);
+  useEffect(() => {
+    if (!shootParam || !user || handledShootParam.current === shootParam) return;
+    const local = shoots.find((s) => s.id === shootParam);
+    if (local) {
+      handledShootParam.current = shootParam;
+      setShootDialog({ initial: { ...local }, shoot: local });
+      return;
+    }
+    let live = true;
+    api.shoots().then((list) => {
+      if (!live) return;
+      handledShootParam.current = shootParam;
+      const found = list.find((s) => s.id === shootParam);
+      if (found) setShootDialog({ initial: { ...found }, shoot: found });
+    }).catch(() => { /* leave the page as it was */ });
+    return () => { live = false; };
+  }, [shootParam, user, shoots]);
+
   const toggleCrit = (c: Criterion) => {
     const next = criteria.includes(c) ? criteria.filter((x) => x !== c) : [...criteria, c];
     try { localStorage.setItem(CRITERIA_KEY, next.join(',')); } catch { /* private mode */ }
@@ -307,6 +389,7 @@ export default function PlanShoot() {
     if (routeId) { p.set('route', routeId); p.delete('spot'); } else if (plan) p.set('spot', plan.id);
     p.set('from', ymd(fromDay)); p.set('days', String(days)); p.set('crit', criteria.join(','));
     p.set('at', localIso(focus));
+    p.delete('shoot');
     return `${location.origin}${location.pathname}?${p}`;
   };
   const copyLink = async () => {
@@ -410,20 +493,88 @@ export default function PlanShoot() {
     return parts.length ? parts.join(' · ') : null;
   }, [daySteps, rs]);
 
+  const heroStart = focusRec?.t ?? focus;
+  const heroEnd = focusRec?.end ?? new Date(focus.getTime() + 3_600_000);
+  const heroPhase = plan ? phaseAt(heroStart, plan.lat, plan.lng) : null;
+  const heroWx = focusWx
+    ? `${Math.round(focusWx.tempC)}°C · ${Math.round(focusWx.cloudPct)}% cloud · ${Math.round(focusWx.precipProbPct)}% rain`
+    : weather === 'loading' ? 'Loading weather' : 'Weather unavailable';
+  const rangeLabel = `${dayLabel(fromDay)} – ${dayLabel(addDays(fromDay, days - 1))}`;
+
   return (
-    <div className="page plan">
-      <div className="plan__head no-print">
-        <h1>Plan shoot</h1>
-        <div className="plan__actions">
+    <div className="page plan planshoot">
+      <header className="ps-head no-print">
+        <div className="ps-head__titles">
+          <h1>Plan shoot</h1>
+          <p className="ps-target">
+            {plan ? <>{plan.name} <span className="ps-target__loc">· {plan.lat.toFixed(4)}, {plan.lng.toFixed(4)}</span></> : 'No target selected'}
+          </p>
+          <p className="ps-range">{rangeLabel} · {days} day{days === 1 ? '' : 's'}</p>
+        </div>
+        <div className="ps-actions">
           <button onClick={copyLink} disabled={!plan}>{copied ? 'Link copied' : 'Copy link'}</button>
           <button onClick={() => window.print()} disabled={!plan}>Print</button>
+          {user
+            ? <button className="primary" onClick={openFocusShoot} disabled={!plan}>Schedule shoot</button>
+            : <Link className="button primary ps-signin" to="/login">Sign in to schedule</Link>}
         </div>
-      </div>
+      </header>
 
-      <div className="plan__controls no-print">
-        <div className="plan__field plan__field--spot">
+      {added && (
+        <p className="ps-notice no-print" role="status">
+          Added to calendar. <Link to={`/calendar?date=${added.date}`}>Open calendar</Link>
+          <button type="button" className="ps-notice__close" onClick={() => setAdded(null)} aria-label="Dismiss">×</button>
+        </p>
+      )}
+
+      {plan && user && planShoots.length > 0 && (
+        <section className="ps-scheduled no-print" aria-label="Scheduled shoots">
+          <h2>Scheduled</h2>
+          <ul>
+            {planShoots.map((s) => (
+              <li key={s.id} className="ps-shootrow">
+                <span className="ps-shootrow__when">{when(new Date(s.startTime))}{s.endTime ? `–${hhmm(new Date(s.endTime))}` : ''}</span>
+                <span className="ps-shootrow__title">{s.title}</span>
+                <span className={`ps-status ps-status--${s.status}`}>{s.status}</span>
+                <button type="button" className="ps-mini" onClick={() => openShootEdit(s)}>Edit</button>
+                <button type="button" className="ps-mini ps-mini--danger" onClick={() => { if (window.confirm('Delete this shoot?')) { remove(s.id).then(reload).catch((err) => setError((err as Error).message)); } }}>Delete</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {plan && (
+        <section className="ps-hero no-print" aria-label="Best window">
+          <div className="ps-hero__body">
+            <p className="ps-kicker">{focusRec ? 'Best window' : 'Selected time'}</p>
+            <p className="ps-hero__when"><strong>{dayLabel(heroStart)}</strong> <span>{hhmm(heroStart)}–{hhmm(heroEnd)}</span></p>
+            <p className="ps-hero__why">{focusRec?.reasons.join(' · ') || 'Pick a time from Best times or The day.'}</p>
+            <ul className="ps-facts">
+              {heroPhase && <li>{PHASE_LABEL[heroPhase]}</li>}
+              <li>{heroWx}</li>
+              {focusRec && <li><strong>{Math.round(focusRec.score * 100)}%</strong> match</li>}
+              {focusRec && (
+                <li className="ps-fact--conf">
+                  <span className="ps-conf__dot" style={{ background: CONF_COLOR[focusRec.confidence] }} />
+                  {focusRec.confidence} confidence
+                </li>
+              )}
+            </ul>
+          </div>
+          <div className="ps-hero__cta">
+            {user
+              ? <button className="primary" onClick={openFocusShoot}>Schedule this window</button>
+              : <Link className="button primary" to="/login">Sign in to schedule</Link>}
+            {focusRec && <button type="button" className="ps-ghost" onClick={() => pick(focusRec.t)}>Open in the day</button>}
+          </div>
+        </section>
+      )}
+
+      <div className="ps-controls no-print">
+        <div className="ps-field ps-field--target">
           <label htmlFor="plan-spot-select">Target</label>
-          <div className="plan__spotselect">
+          <div className="ps-targetrow">
             <select id="plan-spot-select" value={routeId ? `route:${routeId}` : plan ? `spot:${plan.id}` : ''} onChange={(e) => { const [kind, id] = e.target.value.split(':'); set(kind === 'route' ? { route: id, spot: null, at: null } : { spot: id, route: null, at: null }); }} aria-label="Target">
               {!plan && <option value="">{spots ? 'No spots' : 'Loading'}</option>}
               {plan && !routeId && !rows.some((r) => r.spot.id === plan.id) && <option value={`spot:${plan.id}`}>{plan.name}</option>}
@@ -440,10 +591,10 @@ export default function PlanShoot() {
             </button>
           </div>
         </div>
-        <label className="plan__field">From
+        <label className="ps-field">From
           <input type="date" value={ymd(fromDay)} onChange={(e) => set({ from: e.target.value || null, at: null })} />
         </label>
-        <label className="plan__field">Days
+        <label className="ps-field">Days
           <select value={days} onChange={(e) => set({ days: e.target.value, at: null })}>
             {[1, 2, 3, 5, 7, 10, 14].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
@@ -451,7 +602,7 @@ export default function PlanShoot() {
       </div>
 
       {browseOpen && (
-        <section className="plan__browse no-print">
+        <section className="ps-browse no-print">
           <div className="filterbar">
             <div className="seg">
               <button type="button" className={from === 'home' ? 'active' : ''} onClick={() => setFrom('home')}>From home{settings ? ` (${settings.home.name})` : ''}</button>
@@ -464,7 +615,7 @@ export default function PlanShoot() {
           </div>
           <p className="hint">Ranked by the next good light or sun/moon alignment over the next {days} days; alignments rank higher, crowded venues lower.</p>
           {filteredRows.length === 0 ? <div className="empty">No spots match.</div> : (
-            <div className="plan__tablewrap">
+            <div className="ps-tablewrap">
               <table className="triptable">
                 <thead><tr><th></th><th>Spot</th><th>Distance</th><th>Next good light</th><th>Alignment</th></tr></thead>
                 <tbody>
@@ -489,28 +640,34 @@ export default function PlanShoot() {
         </section>
       )}
 
-      <fieldset className="plan__criteria no-print">
-        <legend>What are you after?</legend>
-        <div className="chiprow">
-          {CRITERIA.map((c) => {
-            const disabled = (c.key === 'train' && !trainAvailable) || (c.key === 'align' && plan?.facingDeg == null);
-            const why = c.key === 'train' && disabled ? (passes && !passes.configured ? 'Train timetables not configured (Settings)' : `No rail line within ${RAIL_NEAR_KM} km`)
-              : c.key === 'align' && disabled ? 'Set a facing on this spot to use alignments' : c.hint;
-            return (
-              <label key={c.key} className={`chip chip--check${criteria.includes(c.key) && !disabled ? ' active' : ''}${disabled ? ' is-disabled' : ''}`} title={why}>
-                <input type="checkbox" checked={criteria.includes(c.key)} disabled={disabled} onChange={() => toggleCrit(c.key)} />
-                {c.label}
-              </label>
-            );
-          })}
+      <details className="ps-criteria no-print">
+        <summary>
+          <span>What are you after?</span>
+          <span className="ps-criteria__count">{criteria.length} selected</span>
+        </summary>
+        <div className="ps-criteria__body">
+          <div className="chiprow">
+            {CRITERIA.map((c) => {
+              const disabled = (c.key === 'train' && !trainAvailable) || (c.key === 'align' && plan?.facingDeg == null);
+              const why = c.key === 'train' && disabled ? (passes && !passes.configured ? 'Train timetables not configured (Settings)' : `No rail line within ${RAIL_NEAR_KM} km`)
+                : c.key === 'align' && disabled ? 'Set a facing on this spot to use alignments' : c.hint;
+              return (
+                <label key={c.key} className={`chip chip--check${criteria.includes(c.key) && !disabled ? ' active' : ''}${disabled ? ' is-disabled' : ''}`} title={why}>
+                  <input type="checkbox" checked={criteria.includes(c.key)} disabled={disabled} onChange={() => toggleCrit(c.key)} />
+                  {c.label}
+                </label>
+              );
+            })}
+          </div>
         </div>
-      </fieldset>
+      </details>
 
-      {error && <p className="status-line error">{error}</p>}
-      {!spots && !error && <p className="hint">Loading</p>}
+      {error && <p className="status-line error no-print">{error}</p>}
+      {shootsError && <p className="status-line error no-print">{shootsError}</p>}
+      {!spots && !error && <p className="hint no-print">Loading</p>}
 
-      <nav className="tabs no-print" role="tablist">
-        {TABS.map((t) => <button key={t.key} role="tab" aria-selected={tab === t.key} className={`tab${tab === t.key ? ' active' : ''}`} onClick={() => set({ tab: t.key })}>{t.label}</button>)}
+      <nav className="ps-tabs no-print" role="tablist" aria-label="Plan views">
+        {TABS.map((t) => <button key={t.key} role="tab" aria-selected={tab === t.key} className={`ps-tab${tab === t.key ? ' active' : ''}`} onClick={() => set({ tab: t.key })}>{t.label}</button>)}
       </nav>
 
       <div className="no-print">
@@ -521,38 +678,35 @@ export default function PlanShoot() {
             {!shadeReady ? <p className="hint">Calculating sun and shade</p> : recs.length === 0
               ? <div className="empty">Nothing in these {days} days matches enough of what you picked. Try fewer criteria or more days.</div>
               : (
-                <ol className="recs">
+                <ol className="ps-recs">
                   {recs.map((r, i) => (
-                    <li key={r.t.getTime()} className={`rec${focusRec === r ? ' active' : ''}`}>
-                      <button type="button" className="rec__main" onClick={() => pick(r.t)}>
-                        <span className="rec__rank">{i + 1}</span>
-                        <span className="rec__when"><strong>{dayLabel(r.t)}</strong> {hhmm(r.t)}–{hhmm(r.end)}</span>
-                        <span className="rec__score" title="Share of criteria met">{Math.round(r.score * 100)}%</span>
-                      </button>
-                      <p className="rec__why">{r.reasons.join(' · ') || 'Partial match'}</p>
-                      {r.misses.length > 0 && <p className="hint rec__miss">Missing: {r.misses.join(', ')}</p>}
-                      <p className="hint">
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            display: 'inline-block',
-                            width: 7,
-                            height: 7,
-                            borderRadius: '50%',
-                            backgroundColor: CONF_COLOR[r.confidence],
-                            verticalAlign: 'middle',
-                            marginRight: 5,
-                          }}
-                        />
-                        {r.confidence} confidence · {r.confidenceNote}
-                      </p>
+                    <li key={r.t.getTime()} className={`ps-rec${focusRec === r ? ' is-active' : ''}`}>
+                      <div className="ps-rec__head">
+                        <button type="button" className="ps-rec__pick" onClick={() => pick(r.t)}>
+                          <span className="ps-rec__rank">{i + 1}</span>
+                          <span className="ps-rec__time">{hhmm(r.t)}–{hhmm(r.end)}</span>
+                          <span className="ps-rec__day">{dayLabel(r.t)}</span>
+                        </button>
+                        <span className="ps-rec__score" title="Share of criteria met">{Math.round(r.score * 100)}%</span>
+                      </div>
+                      <p className="ps-rec__why">{r.reasons.join(' · ') || 'Partial match'}</p>
+                      {r.misses.length > 0 && <p className="hint ps-rec__miss">Missing: {r.misses.join(', ')}</p>}
+                      <div className="ps-rec__foot">
+                        <span className="ps-conf">
+                          <span className="ps-conf__dot" style={{ background: CONF_COLOR[r.confidence] }} />
+                          {r.confidence} confidence · {r.confidenceNote}
+                        </span>
+                        {user
+                          ? <button type="button" className="ps-mini ps-mini--accent" onClick={() => openShootFor(r.t, r.end)}>Schedule</button>
+                          : <Link className="ps-mini ps-mini--accent" to="/login">Sign in</Link>}
+                      </div>
                     </li>
                   ))}
                 </ol>
               )}
             {weather === null && <p className="hint">Weather unavailable{weatherErr ? ` (${weatherErr})` : ''}: weather criteria score neutral or zero.</p>}
             {criteria.includes('planes') && <p className="hint">Planes overhead only counts for right now: there's no forecast of future air traffic.</p>}
-            <details className="plan__bearing">
+            <details className="ps-bearing">
               <summary>Match an exact bearing</summary>
               <SunBearingPlanner
                 lat={plan.lat}
@@ -567,75 +721,122 @@ export default function PlanShoot() {
         )}
 
         {plan && tab === 'day' && (
-          <section className="shootday">
-            <div className="chiprow plan__days">
-              {dayList.map((d) => {
-                const wx = dayWxSummaries.get(d.getTime());
-                return (
-                  <button key={d.getTime()} type="button" className={`chip${d.getTime() === focusDay.getTime() ? ' active' : ''}`}
-                    onClick={() => pick(new Date(d.getFullYear(), d.getMonth(), d.getDate(), focus.getHours(), focus.getMinutes()))}>
-                    <span>{dayLabel(d)}</span>
-                    {wx && <span className="plan__daywx">{wx}</span>}
-                  </button>
-                );
-              })}
+          <section className="ps-day">
+            <div className="ps-dayhead">
+              <div className="chiprow ps-daychips">
+                {dayList.map((d) => {
+                  const wx = dayWxSummaries.get(d.getTime());
+                  return (
+                    <button key={d.getTime()} type="button" className={`chip ps-daychip${d.getTime() === focusDay.getTime() ? ' active' : ''}`}
+                      onClick={() => pick(new Date(d.getFullYear(), d.getMonth(), d.getDate(), focus.getHours(), focus.getMinutes()))}>
+                      <span>{dayLabel(d)}</span>
+                      {wx && <span className="ps-daychip__wx">{wx}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="ps-field ps-field--time">Time <input type="time" value={hhmm24(focus)} onChange={(e) => { const [h, mi] = e.target.value.split(':').map(Number); if (!Number.isNaN(h)) pick(new Date(focus.getFullYear(), focus.getMonth(), focus.getDate(), h, mi)); }} /></label>
             </div>
-            <label className="plan__field">Time <input type="time" value={hhmm24(focus)} onChange={(e) => { const [h, mi] = e.target.value.split(':').map(Number); if (!Number.isNaN(h)) pick(new Date(focus.getFullYear(), focus.getMonth(), focus.getDate(), h, mi)); }} /></label>
-            <h3>Preview</h3>
-            <ViewPreview lat={plan.lat} lng={plan.lng} facingDeg={plan.facingDeg} fovDeg={plan.fovDeg} time={focus} />
-            <h3>Light</h3>
-            <DayStrip lat={plan.lat} lng={plan.lng} time={focus} sunriseBadge={sunriseBadge} sunsetBadge={sunsetBadge} />
-            {!shadeReady ? <p className="hint">Calculating sun and shade</p> : <LightStrip steps={daySteps} day={focusDay} />}
-            {sunLeavesLine && <p className="hint">{sunLeavesLine}</p>}
-            <p className="hint">
-              <span style={{ color: LIGHT_COLOR.sun }}>■</span> sun <span style={{ color: LIGHT_COLOR.shade }}>■</span> shade (terrain{terrain ? '' : ' unavailable'}, buildings{buildings === 'loading' ? ' (loading)' : buildings ? '' : ' unavailable'}) ·
-              best: <span style={{ color: WINDOW_COLOR['golden-sun'] }}>■</span> golden on spot <span style={{ color: WINDOW_COLOR['even-shade'] }}>■</span> open shade
-            </p>
-            {buildings === null && <p className="hint">Building footprints couldn't be loaded{buildingsErr ? `: ${buildingsErr}` : ''}. Shade is from terrain only.</p>}
-            <h3>Weather</h3>
-            {hourly ? <><WeatherStrip hourly={hourly} day={focusDay} /><p className="hint">Shading = cloud cover · blue bar = rain chance · number = wind km/h</p></>
-              : <p className="hint">{weather === 'loading' ? 'Loading forecast' : 'Weather unavailable.'}</p>}
-            {marineLine && <p className="hint plan__marine">{marineLine}</p>}
-            {dayPasses.length > 0 && (
-              <>
-                <h3>Trains that day</h3>
-                <table className="triptable">
-                  <thead><tr><th>When</th><th>Route</th><th>To</th></tr></thead>
-                  <tbody>{dayPasses.map((p, i) => (
-                    <tr key={`${p.raw.tripId}-${p.raw.at}-${i}`}>
-                      <td><button type="button" className="linklike" onClick={() => pick(p.at)}>{hhmm(p.at)}</button></td>
-                      <td>{p.raw.route}</td>
-                      <td>{p.raw.headsign}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
-              </>
-            )}
+
+            <div className="ps-daygrid">
+              <section className="ps-card">
+                <h3>Preview</h3>
+                <ViewPreview lat={plan.lat} lng={plan.lng} facingDeg={plan.facingDeg} fovDeg={plan.fovDeg} time={focus} />
+              </section>
+
+              <section className="ps-card">
+                <h3>Light</h3>
+                <DayStrip lat={plan.lat} lng={plan.lng} time={focus} sunriseBadge={sunriseBadge} sunsetBadge={sunsetBadge} />
+                {!shadeReady ? <p className="hint">Calculating sun and shade</p> : <LightStrip steps={daySteps} day={focusDay} />}
+                {sunLeavesLine && <p className="hint">{sunLeavesLine}</p>}
+                <p className="ps-legend">
+                  <span><i className="ps-swatch" style={{ background: LIGHT_COLOR.sun }} /> Sun</span>
+                  <span><i className="ps-swatch" style={{ background: LIGHT_COLOR.shade }} /> Shade (terrain{terrain ? '' : ' unavailable'}, buildings{buildings === 'loading' ? ' loading' : buildings ? '' : ' unavailable'})</span>
+                  <span><i className="ps-swatch" style={{ background: WINDOW_COLOR['golden-sun'] }} /> Golden on spot</span>
+                  <span><i className="ps-swatch" style={{ background: WINDOW_COLOR['even-shade'] }} /> Open shade</span>
+                </p>
+                {buildings === null && <p className="hint">Building footprints couldn't be loaded{buildingsErr ? `: ${buildingsErr}` : ''}. Shade is from terrain only.</p>}
+              </section>
+
+              <section className="ps-card ps-card--wide">
+                <h3>Weather</h3>
+                {hourly ? <><WeatherStrip hourly={hourly} day={focusDay} /><p className="hint">Shading = cloud cover · blue bar = rain chance · number = wind km/h</p></>
+                  : <p className="hint">{weather === 'loading' ? 'Loading forecast' : 'Weather unavailable.'}</p>}
+                {marineLine && <p className="hint ps-marine">{marineLine}</p>}
+              </section>
+
+              {dayPasses.length > 0 && (
+                <section className="ps-card ps-card--wide">
+                  <h3>Trains that day</h3>
+                  <div className="ps-tablewrap">
+                    <table className="triptable">
+                      <thead><tr><th>When</th><th>Route</th><th>To</th></tr></thead>
+                      <tbody>{dayPasses.map((p, i) => (
+                        <tr key={`${p.raw.tripId}-${p.raw.at}-${i}`}>
+                          <td><button type="button" className="linklike" onClick={() => pick(p.at)}>{hhmm(p.at)}</button></td>
+                          <td>{p.raw.route}</td>
+                          <td>{p.raw.headsign}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </div>
           </section>
         )}
 
         {plan && tab === 'trains' && (
-          <section>
-            <h3>Trains</h3>
-            {!passes ? <p className="hint">Loading timetable</p> : !passes.configured ? <p className="hint">Train timetables aren't configured (Settings → TfNSW key).</p>
-              : trainPasses.length === 0 ? <p className="hint">No timetabled trains pass within 2 km in this range{Number.isFinite(railKm) ? ` (nearest rail ${railKm.toFixed(1)} km)` : ''}.</p>
-              : (
-                <table className="triptable">
-                  <thead><tr><th>When</th><th>Route</th><th>To</th></tr></thead>
-                  <tbody>{trainPasses.slice(0, 80).map((p) => (
-                    <tr key={`${p.raw.tripId}-${p.raw.at}`}><td><button type="button" className="linklike" onClick={() => pick(p.at)}>{when(p.at)}</button></td><td>{p.raw.route}</td><td>{p.raw.headsign}</td></tr>
-                  ))}</tbody>
-                </table>
-              )}
-            <h3>Planes overhead now</h3>
-            <p className="hint">Live traffic only: there's no data source for future or typical overhead traffic.</p>
-            {planes === null ? <p className="hint">Loading</p> : planes === 'error' ? <p className="hint">Plane feed unavailable.</p> : planes.length === 0
-              ? <p className="hint">No planes within {OVERHEAD_KM} km right now.</p>
-              : <ul className="plainlist">{planes.map(({ p, km }) => <li key={p.hex}><UiIcon icon={PlaneIcon} size={14} /> {p.flight?.trim() || p.hex} · {km.toFixed(1)} km · {p.alt_baro != null ? `${p.alt_baro} ft` : 'alt ?'}</li>)}</ul>}
-            <button type="button" onClick={loadPlanes}>Refresh planes</button>
+          <section className="ps-daygrid">
+            <div className="ps-card ps-card--wide">
+              <h3>Trains</h3>
+              {!passes ? <p className="hint">Loading timetable</p> : !passes.configured ? <p className="hint">Train timetables aren't configured (Settings → TfNSW key).</p>
+                : trainPasses.length === 0 ? <p className="hint">No timetabled trains pass within 2 km in this range{Number.isFinite(railKm) ? ` (nearest rail ${railKm.toFixed(1)} km)` : ''}.</p>
+                : (
+                  <div className="ps-tablewrap">
+                    <table className="triptable">
+                      <thead><tr><th>When</th><th>Route</th><th>To</th></tr></thead>
+                      <tbody>{trainPasses.slice(0, 80).map((p) => (
+                        <tr key={`${p.raw.tripId}-${p.raw.at}`}><td><button type="button" className="linklike" onClick={() => pick(p.at)}>{when(p.at)}</button></td><td>{p.raw.route}</td><td>{p.raw.headsign}</td></tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                )}
+            </div>
+
+            <div className="ps-card ps-card--wide">
+              <h3>Planes overhead now</h3>
+              <p className="hint">Live traffic only: there's no data source for future or typical overhead traffic.</p>
+              {planes === null ? <p className="hint">Loading</p> : planes === 'error' ? <p className="hint">Plane feed unavailable.</p> : planes.length === 0
+                ? <p className="hint">No planes within {OVERHEAD_KM} km right now.</p>
+                : <ul className="plainlist">{planes.map(({ p, km }) => <li key={p.hex}><UiIcon icon={PlaneIcon} size={14} /> {p.flight?.trim() || p.hex} · {km.toFixed(1)} km · {p.alt_baro != null ? `${p.alt_baro} ft` : 'alt ?'}</li>)}</ul>}
+              <button type="button" onClick={loadPlanes}>Refresh planes</button>
+            </div>
           </section>
         )}
       </div>
+
+      {plan && (
+        <div className="ps-mobilebar no-print">
+          <div className="ps-mobilebar__when">
+            <span>{dayLabel(heroStart)}</span>
+            <strong>{hhmm(heroStart)}–{hhmm(heroEnd)}</strong>
+          </div>
+          {user
+            ? <button className="primary" onClick={openFocusShoot}>Schedule</button>
+            : <Link className="button primary" to="/login">Sign in</Link>}
+        </div>
+      )}
+
+      {shootDialog && (
+        <ShootDialog
+          open
+          initial={shootDialog.initial}
+          onSave={saveShoot}
+          onDelete={shootDialog.shoot ? deleteShoot : undefined}
+          onClose={closeDialog}
+        />
+      )}
 
       {plan && (
         <article className="plan__print print-only" aria-hidden>

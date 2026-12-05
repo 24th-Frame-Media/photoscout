@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, type User } from '../api.js';
 import {
-  applyFilters, type Card, categoriesOf, DATE_CHIPS, decodeEntities, DEFAULT_FILTERS, ELSEWHERE, type Filters, foldSeries, type Geo, isRecent, loadFilters, NEARBY, openKeyOf, placeLabel, placesOf, saveFilters, type SortKey, sourcesOf, UNKNOWN,
+  applyFilters, type Card, categoriesOf, DATE_CHIPS, decodeEntities, DEFAULT_FILTERS, ELSEWHERE, type Filters, foldSeries, type Geo, isRecent, loadFilters, NEARBY, openKeyOf, parseAtSpot, placeLabel, placesOf, saveFilters, type SortKey, sourcesOf, UNKNOWN,
 } from '../events.js';
 import { haversineKm } from '../map/geo.js';
 import { useEvents } from '../useEvents.js';
@@ -64,6 +64,7 @@ function activeFilters(f: Filters): string[] {
   if (f.source) out.push(`source ${f.source}`);
   if (f.recentOnly) out.push('new only');
   if (f.starredOnly) out.push('shortlist only');
+  if (f.at) out.push('at this spot');
   return out;
 }
 
@@ -81,6 +82,30 @@ export default function Events({ user }: { user: User | null }) {
   const [adminNote, setAdminNote] = useState('');
   const [filters, setFilters] = useState<Filters>(loadFilters);
   useEffect(() => saveFilters(filters), [filters]);
+  const [search, setSearchParams] = useSearchParams();
+  // A map stack's "See all N at this spot" link: `?at=lat,lng&radius=150` narrows the list to that spot.
+  const atParam = search.get('at');
+  const radiusParam = search.get('radius');
+  useEffect(() => {
+    const spot = parseAtSpot(atParam, radiusParam);
+    if (!spot) return;
+    setFilters((f) => (f.at && f.at.lat === spot.lat && f.at.lng === spot.lng && f.at.radiusM === spot.radiusM ? f : { ...f, at: spot }));
+  }, [atParam, radiusParam]);
+  const dropAtFromUrl = () => {
+    if (!search.has('at') && !search.has('radius')) return;
+    const next = new URLSearchParams(search);
+    next.delete('at');
+    next.delete('radius');
+    setSearchParams(next, { replace: true });
+  };
+  const clearAt = () => {
+    setFilters((f) => {
+      if (!f.at) return f;
+      const { at: _at, ...rest } = f;
+      return rest;
+    });
+    dropAtFromUrl();
+  };
   const [visibleCount, setVisibleCount] = useState(30);
   const sentinel = useRef<HTMLDivElement | null>(null);
   // Home and the areas events are looked for in, for "Nearby" and "Nearest first". Without them those two just are not offered.
@@ -150,7 +175,6 @@ export default function Events({ user }: { user: User | null }) {
   const params = useParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const [search] = useSearchParams();
   const key = openKeyOf(params);
   const openEvent = key ? find(key.group) : undefined;
   // `?open=<community id>` is how the feed links to an event: send it to the event's own address.
@@ -192,7 +216,15 @@ export default function Events({ user }: { user: User | null }) {
     geo && ev.lat != null && ev.lng != null ? haversineKm(geo.home.lat, geo.home.lng, ev.lat, ev.lng) : null;
   const filtersOn = activeFilters(filters);
   const secondaryActive = [filters.recentOnly, !filters.hideOnline, filters.starredOnly, filters.showHidden].filter(Boolean).length;
-  const clearFilters = () => setFilters({ ...DEFAULT_FILTERS, showHidden: filters.showHidden });
+  const atSpotCount = useMemo(() => {
+    const spot = filters.at;
+    if (!spot) return 0;
+    return all.filter((ev) => ev.lat != null && ev.lng != null && !ev.hidden && haversineKm(spot.lat, spot.lng, ev.lat, ev.lng) * 1000 <= spot.radiusM).length;
+  }, [events, filters.at]);
+  const clearFilters = () => {
+    setFilters({ ...DEFAULT_FILTERS, showHidden: filters.showHidden });
+    dropAtFromUrl();
+  };
   const renderGrid = (list: Card[]) => (
     <div className="evgrid">
       {list.map(({ ev, dates }) => <EventCard key={ev.group} ev={ev} dates={dates} onMark={onMark} onRsvp={onRsvp} distanceKm={distanceOf(ev)} />)}
@@ -246,6 +278,16 @@ export default function Events({ user }: { user: User | null }) {
             value={filters.places}
             onChange={(places) => set({ places })}
           />
+        )}
+        {filters.at && (
+          <button
+            type="button"
+            className="chip active"
+            title={`Only events within ${Math.round(filters.at.radiusM)} m of ${filters.at.lat.toFixed(5)}, ${filters.at.lng.toFixed(5)}. Click to clear.`}
+            onClick={clearAt}
+          >
+            At this spot{atSpotCount > 0 ? ` · ${atSpotCount}` : ''} <span aria-hidden="true">×</span>
+          </button>
         )}
         <select aria-label="Sort" value={filters.sort} title="Sort" onChange={(e) => set({ sort: e.target.value as SortKey })}>
           <option value="date">Soonest first</option>

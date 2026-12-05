@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import { photosDir, type Db } from '../db.js';
 import { canEdit, canRead, type Visibility } from '../auth.js';
+import { groupCandidates, type CandidateRow } from '../candidateGroups.js';
 import { bboxFromRadius, haversine, parseBbox, parseLatLng } from '../geo.js';
 import { parseGoodTimes, GoodTimesError } from '../goodTimes.js';
 import { deleteImages, detectImageType, MAX_PHOTO_BYTES, parseMultipart, photoMeta, saveImage, SPOT_COVER_COLS } from '../photos.js';
@@ -17,6 +18,77 @@ import {
 } from './shared.js';
 
 const MAX_PHOTOS_PER_DAY = 200;
+const MAX_PROMOTE_IDS = 200;
+const CANDIDATE_BBOX_PAD_DEG = 0.002;
+
+interface CandidateDbRow {
+  id: string;
+  source: string;
+  ref: string;
+  name: string;
+  lat: number;
+  lng: number;
+  tags: string;
+  fetched_at: string;
+  ai_enrichment?: string | null;
+}
+
+/** Build the pure grouping input from a stored candidate row. */
+function candidateRowFromDb(r: CandidateDbRow): CandidateRow {
+  let tags: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(r.tags);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) tags = parsed as Record<string, unknown>;
+  } catch {
+    // ignore malformed tag blob
+  }
+  const aiEnrichment = parseLocationEnrichment(r.ai_enrichment);
+  return {
+    id: r.id,
+    source: r.source,
+    ref: r.ref,
+    name: r.name,
+    lat: r.lat,
+    lng: r.lng,
+    tags,
+    fetchedAt: r.fetched_at,
+    ...(aiEnrichment ? { aiEnrichment } : {}),
+  };
+}
+
+/** Merge candidate rows into one group and create a single spot from it. */
+function createSpotFromCandidates(db: Db, userId: string, rows: CandidateDbRow[]): SpotRow {
+  const group = groupCandidates(rows.map(candidateRowFromDb))[0];
+  const aiEnrichment = group.aiEnrichment != null ? JSON.stringify(group.aiEnrichment) : null;
+  const defaults = candidatePromotionDefaults({
+    name: group.name,
+    tags: JSON.stringify(group.tags),
+    ai_enrichment: aiEnrichment,
+  });
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.handle
+    .prepare(
+      `INSERT INTO spots (id, place_id, owner_id, name, notes, lat, lng, tags, facing_deg, fov_deg, good_times, visibility, source, source_ref, ai_enrichment, created_at, updated_at)
+       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'private', ?, ?, ?, ?, ?)`
+    )
+    .run(
+      id,
+      userId,
+      defaults.name,
+      defaults.notes,
+      group.lat,
+      group.lng,
+      JSON.stringify(defaults.tags),
+      JSON.stringify(defaults.goodTimes),
+      group.source,
+      group.ref,
+      aiEnrichment,
+      now,
+      now,
+    );
+  return db.handle.prepare(`SELECT spots.*, ${SPOT_COVER_COLS} FROM spots WHERE id = ?`).get(id) as unknown as SpotRow;
+}
 
 export function spotsRouter(db: Db, uploadLimit: express.RequestHandler): express.Router {
   const router = express.Router();
@@ -330,60 +402,59 @@ export function spotsRouter(db: Db, uploadLimit: express.RequestHandler): expres
 
   router.get('/api/candidates', (req, res) => {
     try {
-      let rows: any[];
+      let bbox: ReturnType<typeof parseBbox> | null = null;
+      let rows: CandidateDbRow[];
       if (typeof req.query.bbox === 'string') {
-        const b = parseBbox(req.query.bbox);
-        rows = db.handle.prepare('SELECT * FROM candidates WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?').all(b.south, b.north, b.west, b.east);
+        bbox = parseBbox(req.query.bbox);
+        // Pad the query so a group straddling the viewport edge is not split;
+        // groups are filtered back to the requested box below.
+        rows = db.handle.prepare('SELECT * FROM candidates WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?').all(
+          bbox.south - CANDIDATE_BBOX_PAD_DEG,
+          bbox.north + CANDIDATE_BBOX_PAD_DEG,
+          bbox.west - CANDIDATE_BBOX_PAD_DEG,
+          bbox.east + CANDIDATE_BBOX_PAD_DEG,
+        ) as unknown as CandidateDbRow[];
       } else {
-        rows = db.handle.prepare('SELECT * FROM candidates').all();
+        rows = db.handle.prepare('SELECT * FROM candidates').all() as unknown as CandidateDbRow[];
       }
-      res.json(
-        rows.map((r) => {
-          const aiEnrichment = parseLocationEnrichment(r.ai_enrichment);
-          return {
-            id: r.id,
-            source: r.source,
-            ref: r.ref,
-            name: r.name,
-            lat: r.lat,
-            lng: r.lng,
-            tags: JSON.parse(r.tags),
-            fetchedAt: r.fetched_at,
-            ...(aiEnrichment ? { aiEnrichment } : {}),
-          };
-        }),
-      );
+      let groups = groupCandidates(rows.map(candidateRowFromDb));
+      if (bbox) {
+        const box = bbox;
+        groups = groups.filter((g) =>
+          g.lat >= box.south && g.lat <= box.north && g.lng >= box.west && g.lng <= box.east,
+        );
+      }
+      res.json(groups);
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
   });
 
+  // Promote several overlapping candidates (or one) into a single spot.
+  router.post('/api/candidates/promote', (req, res) => {
+    const b = req.body as Record<string, unknown>;
+    if (!Array.isArray(b.ids) || b.ids.length === 0) {
+      return res.status(400).json({ error: 'ids must be a non-empty array of candidate ids' });
+    }
+    if (b.ids.length > MAX_PROMOTE_IDS) {
+      return res.status(400).json({ error: `at most ${MAX_PROMOTE_IDS} ids may be promoted at once` });
+    }
+    if (!b.ids.every((id) => typeof id === 'string' && id.trim() !== '')) {
+      return res.status(400).json({ error: 'ids must be candidate id strings' });
+    }
+    const ids = [...new Set(b.ids as string[])];
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = db.handle
+      .prepare(`SELECT * FROM candidates WHERE id IN (${placeholders})`)
+      .all(...ids) as unknown as CandidateDbRow[];
+    if (rows.length !== ids.length) return res.status(400).json({ error: 'unknown candidate id' });
+    res.status(201).json(spotJson(createSpotFromCandidates(db, req.user!.id, rows)));
+  });
+
   router.post('/api/candidates/:id/promote', (req, res) => {
-    const row = db.handle.prepare('SELECT * FROM candidates WHERE id = ?').get(req.params.id) as any;
+    const row = db.handle.prepare('SELECT * FROM candidates WHERE id = ?').get(req.params.id) as unknown as CandidateDbRow | undefined;
     if (!row) return res.status(404).json({ error: 'Not found' });
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const defaults = candidatePromotionDefaults(row);
-    db.handle
-      .prepare(
-        `INSERT INTO spots (id, place_id, owner_id, name, notes, lat, lng, tags, facing_deg, fov_deg, good_times, visibility, source, source_ref, ai_enrichment, created_at, updated_at)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'private', 'osm', ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        req.user!.id,
-        defaults.name,
-        defaults.notes,
-        row.lat,
-        row.lng,
-        JSON.stringify(defaults.tags),
-        JSON.stringify(defaults.goodTimes),
-        row.ref,
-        row.ai_enrichment ?? null,
-        now,
-        now,
-      );
-    res.status(201).json(spotJson(db.handle.prepare(`SELECT spots.*, ${SPOT_COVER_COLS} FROM spots WHERE id = ?`).get(id) as unknown as SpotRow));
+    res.status(201).json(spotJson(createSpotFromCandidates(db, req.user!.id, [row])));
   });
 
   return router;

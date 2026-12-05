@@ -29,6 +29,7 @@ import { transferAndAdminRouter } from './routes/transferRoutes.js';
 import { feedsRouter } from './routes/feedsRoutes.js';
 import { eventsAndCalendarRouter } from './routes/eventsRoutes.js';
 import { routesAndModerationRouter } from './routes/routesAndModerationRoutes.js';
+import { shootsRouter } from './routes/shootsRoutes.js';
 
 declare global {
   namespace Express {
@@ -193,6 +194,7 @@ app.use(transferAndAdminRouter(db));
 app.use(feedsRouter(db));
 app.use(eventsAndCalendarRouter(db));
 app.use(routesAndModerationRouter(db));
+app.use(shootsRouter(db));
 
 mountPlugins(app, pluginRuntime, { kv: { get: (k) => db.getKv(k), set: (k, v) => db.setKv(k, v) } });
 

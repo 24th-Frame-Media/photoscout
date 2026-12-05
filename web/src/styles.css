@@ -1511,6 +1511,18 @@ input[type='checkbox'], input[type='radio'] { width: auto; accent-color: var(--a
 .followpill button { background: none; border: none; color: var(--text); font-size: 14px; cursor: pointer; padding: 2px 8px; border-radius: var(--radius-xs); }
 .followpill button:hover { background: var(--panel-hover); }
 .popup-follow { margin-top: var(--sp-2); font-size: 12px; padding: 2px 8px; border-radius: var(--radius-xs); border: 1px solid var(--accent); background: none; color: var(--accent); cursor: pointer; }
+
+/* Event stack: several events at one spot, listed in the popup the map opens. */
+.eventstack { display: grid; gap: 6px; min-width: 220px; max-width: 300px; }
+.eventstack__head { font-weight: 600; font-size: 13px; color: var(--text); }
+.eventstack__list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; display: grid; gap: 2px; }
+.eventstack__row { display: grid; gap: 1px; width: 100%; text-align: left; background: none; border: 0;
+  border-radius: var(--radius-xs); padding: 4px 6px; cursor: pointer; font: inherit; }
+.eventstack__row:hover { background: var(--panel-hover); }
+.eventstack__time { font-size: 11px; font-family: var(--font-mono); }
+.eventstack__title { font-size: 13px; line-height: 1.3; }
+.maplibregl-popup-content .eventstack__title { color: var(--text) !important; }
+.eventstack__all { margin-top: 2px; font-size: 12px; color: var(--accent); }
 .nearby__section li .nearby__row { flex: 1; min-width: 0; width: auto; }
 
 /* Settings tabs */

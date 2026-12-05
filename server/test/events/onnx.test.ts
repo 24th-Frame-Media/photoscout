@@ -481,6 +481,8 @@ test('merge.ts, cull.ts, and events.ts honor manual/edit > llm > event_onnx > he
       category: 'Event',
       photo_score: 20,
       onnx_category: 'Motorsport',
+      onnx_category_conf: 0.9,
+      onnx_uncertain: 0,
       onnx_photo_score: 80,
     }),
   ]);

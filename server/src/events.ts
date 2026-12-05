@@ -25,6 +25,10 @@ export interface EventItem {
   venueName: string;
   address: string;
   locality: string;
+  /** The town the engine worked out from the listing, '' when it has none. */
+  place: string;
+  /** The area the event was filed under, '' when it is not in one. */
+  area: string;
   lat: number | null;
   lng: number | null;
   /** A stored copy of the flyer (see /api/flyer) or an https picture, or '' when there is none that a browser could load. */
@@ -99,6 +103,8 @@ export function publicEvent(raw: unknown): EventItem | null {
     venueName: str(ev.venueName),
     address: str(ev.address),
     locality: str(ev.locality),
+    place: str(ev.place),
+    area: str(ev.area),
     lat: coord(ev.lat),
     lng: coord(ev.lng),
     imageUrl: typeof stored === 'string' ? stored : images.map((src) => webUrl(src, true)).find(Boolean) ?? '',

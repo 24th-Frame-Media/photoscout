@@ -55,7 +55,7 @@ const DISCIPLINE_RULES: [MotorsportDiscipline, RegExp][] = [
   ['Rally', /\b(rally|rallies|rallying|rallysprint|rallycross|tarmac rally|gravel rally|forest rally|classic rally|nav run)\b/i],
   ['Track Day', /\b(track ?days?|happy laps?|open pit ?lane|superlap|time attack|time trials?|sprint day|supersprint|test (?:and|&) tune)\b/i],
   ['Drift', /\b(drift(?:ing)?|drift days?|drift practice|drift matsuri|matsuri|tandem drift|drift comps?)\b/i],
-  ['Drag & Roll Racing', /\b(drag ?racing|drag ?strip|dragway|roll racing|1\/4 mile|quarter mile|street meets?|nitro|funny cars?|top fuel)\b/i],
+  ['Drag & Roll Racing', /\b(drag ?racing|drag ?strip|dragway|roll racing|1\/4 mile|quarter mile|nitro|funny cars?|top fuel)\b/i],
   ['Hillclimb', /\b(hill ?climbs?|mountain climb|targa)\b/i],
   ['Motorkhana & Autocross', /\b(motorkhana|khanacross|autocross|gymkhana|slalom)\b/i],
   ['Speedway & Dirt Track', /\b(speedway|dirt track|oval track|sprintcars?|late models?|demolition derby|demo derby|dirt oval)\b/i],
@@ -64,7 +64,7 @@ const DISCIPLINE_RULES: [MotorsportDiscipline, RegExp][] = [
   ['Circuit Racing', /\b(circuit racing|race ?meetings?|supercars?|v8s?|touring cars?|gt racing|enduro cup|endurance race|bathurst 1000|grand prix|formula)\b/i],
   ['Burnout & Skid Pan', /\b(burnouts?|burnout comp|burnout pad|skid ?pan|powerskids?)\b/i],
   ['Show & Shine', /\b(show ?(?:and|&|'n'|n) ?shine|car show|bike show|car & bike show|car and bike show|concours)\b/i],
-  ['Cars & Coffee', /\b(cars? (?:and|&) coffee|bikes? (?:and|&) coffee|caffeine &|coffee & cars)\b/i],
+  ['Cars & Coffee', /\b(cars? (?:and|&) coffee|bikes? (?:and|&) coffee|caffeine &|coffee & cars|street meets?|car meets?|bike meets?)\b/i],
   ['Cruise', /\b(cruise night|cruise-?in|car cruise|bike run|poker run|toy run)\b/i],
   ['Swap Meet', /\b(swap ?meets?|autojumble|parts market)\b/i],
 ];

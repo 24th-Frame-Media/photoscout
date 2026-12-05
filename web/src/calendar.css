@@ -1,0 +1,158 @@
+/**
+ * The Calendar page's own bits: status colours and badges, the filter chips and
+ * the month chip's time. Everything else keeps the shared look in styles.css.
+ */
+
+.page { --violet: #c084fc; }
+
+/* --- controls: status chips, colour key, category ------------------------- */
+
+.calcontrols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: var(--sp-3) 0;
+}
+
+.calchecks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.calcheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.calcheck input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: currentColor;
+  cursor: pointer;
+}
+
+.calcheck--all { color: var(--text); }
+.calcheck--going { color: var(--green); }
+.calcheck--shortlisted { color: var(--accent); }
+.calcheck--interested { color: var(--blue); }
+.calcheck--shoots { color: var(--violet); }
+
+.caladd { color: var(--accent); border-color: var(--accent-line); }
+
+/* --- rows and badges ------------------------------------------------------ */
+
+.calrow__title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.calrow--shoot .calrow__title { font-weight: 600; }
+
+.calbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.calbadge--going { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.calbadge--shortlisted { color: var(--accent); background: var(--accent-soft); }
+.calbadge--interested { color: var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); }
+.calbadge--shoot { color: var(--violet); background: color-mix(in srgb, var(--violet) 12%, transparent); }
+.calbadge--cancelled { color: var(--muted); background: transparent; }
+.calbadge--done { color: var(--muted); }
+
+/* --- month grid chips ----------------------------------------------------- */
+
+.calcell__bar {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.calcell__time {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.calcell__evtitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calcell__ev--shoot { font-style: italic; }
+
+/* --- the shoot dialog ----------------------------------------------------- */
+
+.shootform {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.shootform__title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-1);
+  font-size: 18px;
+}
+
+.shootform__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shootform__field > span { color: var(--muted); font-size: var(--fs-sm); }
+
+.shootform__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
+.shootform__spacer { flex: 1; }
+
+.shootform__delete {
+  color: var(--red);
+  border-color: var(--red-border);
+  background: transparent;
+}
+
+.shootform__delete:hover { background: color-mix(in srgb, var(--red) 12%, transparent); }
+
+@media (max-width: 820px) {
+  .calcontrols { gap: var(--sp-2); }
+  .calchecks { gap: var(--sp-2); }
+  .calcheck { font-size: var(--fs-xs); }
+  .calcell__time { display: none; }
+  .shootform__actions { flex-wrap: wrap; }
+  .shootform__spacer { display: none; }
+  .shootform__actions button { flex: 1; }
+  .shootform__delete { flex: none; }
+}

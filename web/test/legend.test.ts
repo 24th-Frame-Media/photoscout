@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CATEGORIES, categoryOf, groupLayers, swatchColor } from '../src/map/legend.js';
+import { CATEGORIES, categoryOf, defaultVisibility, groupLayers, loadVisibility, saveVisibility, swatchColor } from '../src/map/legend.js';
 
 const t = 'transportation';
 const layers = [
@@ -43,4 +43,37 @@ test('swatch reads literal paint colours, else falls back', () => {
   assert.equal(swatchColor(cat('roads'), layers), '#e9ac77');
   assert.equal(swatchColor(cat('routes'), layers), '#f97316');
   assert.equal(swatchColor(cat('boundaries'), layers), cat('boundaries').color);
+});
+
+test('the sun overlay is off by default, and a version-1 saved set is switched off once', () => {
+  assert.equal(CATEGORIES.find((c) => c.key === 'sun')!.defaultOn, false);
+  assert.equal(defaultVisibility().sun, false);
+  assert.equal(categoryOf({ id: 'event-stack-label', type: 'symbol' }), 'events');
+
+  const store = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+  };
+  try {
+    // Saved by the version that had no `v` and drew the rays: other choices stay, the rays go off once.
+    store.set('ls.legend', JSON.stringify({ sun: true, terrain: false, imagery: true, events: false }));
+    const migrated = loadVisibility();
+    assert.equal(migrated.sun, false);
+    assert.equal(migrated.terrain, false);
+    assert.equal(migrated.imagery, true);
+    assert.equal(migrated.events, false);
+    assert.equal((JSON.parse(store.get('ls.legend')!) as { v?: number }).v, 2);
+
+    // Turning the rays back on after the migration is a choice that survives the next visit.
+    saveVisibility({ ...migrated, sun: true });
+    assert.equal(loadVisibility().sun, true);
+
+    // A brand-new visitor gets the defaults, with the sun off.
+    store.clear();
+    assert.equal(loadVisibility().sun, false);
+    assert.equal((JSON.parse(store.get('ls.legend')!) as { v?: number }).v, 2);
+  } finally {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
 });

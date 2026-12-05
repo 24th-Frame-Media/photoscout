@@ -1,7 +1,7 @@
 /** MapLibre sources and layers: base extras (imagery, DEM), light (mood, rays, shadows) and our places/spots. */
 import { GeoJSONSource, Map as MlMap, type RasterTileSource, type LightSpecification } from 'maplibre-gl';
 import type { EventItem, FireIncident, Place, Spot, TrafficCamera } from '../api.js';
-import { isOver } from '../events.js';
+import { groupEventsByPlace } from './eventStacks.js';
 import { cameraBearing, ICON, thumbIconId } from './spotGlance.js';
 import { RAIL_COLOR } from './legend.js';
 import { useOvertureBuildings } from './overture.js';
@@ -247,7 +247,7 @@ export function initFeedLayers(map: MlMap) {
   // OSM candidates: muted, distinct from real spots.
   map.addSource('candidates', { type: 'geojson', data: empty() });
   map.addLayer({ id: 'candidates', type: 'circle', source: 'candidates', layout: { visibility: 'none' },
-    paint: { 'circle-radius': 6, 'circle-color': '#6b7280', 'circle-opacity': 0.55, 'circle-stroke-color': '#e9ecf3', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.6 } });
+    paint: { 'circle-radius': ['interpolate', ['linear'], ['get', 'count'], 1, 6, 10, 9] as any, 'circle-color': '#6b7280', 'circle-opacity': 0.55, 'circle-stroke-color': '#e9ecf3', 'circle-stroke-width': 1, 'circle-stroke-opacity': 0.6 } });
 
   // OSM road quality: graded by surface/smoothness, under labels; unknown is thin and faint.
   const grade = (good: string | number, fair: string | number, poor: string | number, unknown: string | number) => ['match', ['get', 'grade'], 'good', good, 'fair', fair, 'poor', poor, unknown] as any;
@@ -290,6 +290,15 @@ export function initFeedLayers(map: MlMap) {
     paint: { 'text-color': EVENT_COLOR } });
   map.addLayer({ id: 'event-points', type: 'circle', source: 'events', filter: ['!', ['has', 'point_count']], layout: { visibility: 'none' },
     paint: { 'circle-radius': 7, 'circle-color': EVENT_COLOR, 'circle-stroke-color': '#0e1014', 'circle-stroke-width': 2 } });
+  // One label per stack at close zoom: the lead event, and how many more share the spot.
+  map.addLayer({ id: 'event-stack-label', type: 'symbol', source: 'events', filter: ['!', ['has', 'point_count']], minzoom: 14,
+    layout: {
+      visibility: 'none',
+      'text-field': ['case', ['==', ['get', 'count'], 1], ['get', 'title'],
+        ['concat', ['get', 'title'], ' +', ['to-string', ['-', ['get', 'count'], 1]], ' more']] as any,
+      'text-font': FONT, 'text-size': 12, 'text-offset': [0, -1.8], 'text-optional': true, 'text-max-width': 14,
+    },
+    paint: { 'text-color': '#ffffff', 'text-halo-color': '#0e1014', 'text-halo-width': 1.5 } });
 
   // NSW Live Traffic cameras: a camera glyph (places are plain dots) with a cone the way it looks.
   // The cone is a screen-sized icon rotated to the bearing, so it stays small at any zoom.
@@ -400,9 +409,9 @@ export function setNearbyHighlight(map: MlMap, at: [number, number] | null) {
   setData(map, 'nearby-hl', { type: 'FeatureCollection', features: at ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: at } }] : [] });
 }
 
-export function updateCandidates(map: MlMap, candidates: { id: string; name: string; lat: number; lng: number }[]) {
+export function updateCandidates(map: MlMap, candidates: { id: string; name: string; lat: number; lng: number; count?: number }[]) {
   setData(map, 'candidates', { type: 'FeatureCollection', features: candidates.map((c) => ({
-    type: 'Feature', properties: { id: c.id, name: c.name }, geometry: { type: 'Point', coordinates: [c.lng, c.lat] },
+    type: 'Feature', properties: { id: c.id, name: c.name, count: c.count ?? 1 }, geometry: { type: 'Point', coordinates: [c.lng, c.lat] },
   })) });
 }
 
@@ -464,20 +473,24 @@ export function updateFires(map: MlMap, fires: FireIncident[]) {
 }
 
 const EVENT_COLOR = '#c084fc';
-export const EVENT_LAYERS = ['event-clusters', 'event-cluster-count', 'event-points'];
+export const EVENT_LAYERS = ['event-clusters', 'event-cluster-count', 'event-points', 'event-stack-label'];
 
-/** Only events with a position are drawn, and not ones that are over or that this person has hidden. */
+/** Every event with a position, one feature per spot. Events that are over, hidden or unplaced are not drawn. */
 export function eventsGeoJSON(events: EventItem[], now = Date.now()): GeoJSON.FeatureCollection {
-  const features: GeoJSON.Feature[] = [];
-  for (const ev of events) {
-    if (ev.lat == null || ev.lng == null || ev.hidden || isOver(ev, now)) continue;
-    features.push({
-      type: 'Feature',
-      id: ev.group,
-      properties: { group: ev.group, title: ev.title, category: ev.category },
-      geometry: { type: 'Point', coordinates: [ev.lng, ev.lat] },
-    });
-  }
+  const features: GeoJSON.Feature[] = groupEventsByPlace(events, now).map((g) => ({
+    type: 'Feature',
+    id: g.lead.group,
+    properties: {
+      group: g.lead.group,
+      title: g.lead.title,
+      count: g.count,
+      groups: JSON.stringify(g.events.map((ev) => ev.group)),
+      category: g.lead.category,
+      lat: g.lat,
+      lng: g.lng,
+    },
+    geometry: { type: 'Point', coordinates: [g.lng, g.lat] },
+  }));
   return { type: 'FeatureCollection', features };
 }
 
@@ -540,7 +553,7 @@ function cameraIcon(): ImageData {
   return g.getImageData(0, 0, 44, 44);
 }
 
-export const CLICKABLE = ['spot-thumbs', 'place-spot-thumbs', 'spot-points', 'place-spots', 'clusters', 'place-points', 'place-fill', 'place-line', 'candidates', 'fires-pts', 'fires-polys-fill', 'fires-polys-line', 'cameras', 'event-points', 'event-clusters', 'road-quality', 'route-lines', 'route-staging'];
+export const CLICKABLE = ['spot-thumbs', 'place-spot-thumbs', 'spot-points', 'place-spots', 'clusters', 'place-points', 'place-fill', 'place-line', 'candidates', 'fires-pts', 'fires-polys-fill', 'fires-polys-line', 'cameras', 'event-points', 'event-stack-label', 'event-clusters', 'road-quality', 'route-lines', 'route-staging'];
 
 export function setImagery(map: MlMap, on: boolean) {
   map.setLayoutProperty('imagery', 'visibility', on ? 'visible' : 'none');
