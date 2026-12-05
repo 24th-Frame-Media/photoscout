@@ -405,7 +405,12 @@ class _MapScreenState extends State<MapScreen> {
           children: [
             widget.tileLayerOverride?.call() ??
                 TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  // The app runs dark, so the basemap does too; a white map
+                  // under a dark UI is the one thing that never looked right.
+                  urlTemplate:
+                      'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+                  subdomains: const ['a', 'b', 'c', 'd'],
+                  maxZoom: 20,
                   userAgentPackageName: 'com.photoscout.app',
                 ),
             MarkerLayer(markers: _markers()),
@@ -469,6 +474,23 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
           ),
+        Positioned(
+          right: 8,
+          bottom: 6,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Text(
+                '© OpenStreetMap · © CARTO',
+                style: TextStyle(fontSize: 10, color: Colors.white70),
+              ),
+            ),
+          ),
+        ),
         if (_error != null)
           Positioned(
             bottom: 16,
