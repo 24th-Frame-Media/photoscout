@@ -56,6 +56,22 @@ export default function Spots({ user }: { user: User | null }) {
     setOpenSpot((cur) => (cur ? s.find((item) => item.id === cur.id) ?? cur : null));
   };
 
+  const canEditOpenSpot = Boolean(
+    user && openSpot && (user.role === 'admin' || user.id === openSpot.ownerId),
+  );
+
+  /** Make a Commons reference photo the spot's card cover. */
+  const useCommonsCover = async (url: string) => {
+    if (!openSpot) return;
+    try {
+      const updated = await api.updateSpot(openSpot.id, { coverImageUrl: url });
+      setSpots((cur) => (cur ?? []).map((s) => (s.id === updated.id ? updated : s)));
+      setOpenSpot(updated);
+    } catch (err) {
+      setDetailError((err as Error).message);
+    }
+  };
+
   useEffect(() => {
     let alive = true;
     Promise.all([api.spots(), api.places(), api.settings().catch(() => null)])
@@ -340,9 +356,24 @@ export default function Spots({ user }: { user: User | null }) {
                 {spotCommons.stats?.summary && <p className="hint">{spotCommons.stats.summary}</p>}
                 <div className="photos__grid">
                   {spotCommons.images.filter((c) => c.thumbUrl).map((c) => (
-                    <a key={c.pageUrl} href={c.pageUrl} target="_blank" rel="noreferrer" title={c.title}>
-                      <img src={c.thumbUrl!} alt={c.title} loading="lazy" referrerPolicy="no-referrer" />
-                    </a>
+                    <div className="commons-photo" key={c.pageUrl}>
+                      <a href={c.pageUrl} target="_blank" rel="noreferrer" title={c.title}>
+                        <img src={c.thumbUrl!} alt={c.title} loading="lazy" referrerPolicy="no-referrer" />
+                      </a>
+                      {canEditOpenSpot && (
+                        c.thumbUrl === openSpot.coverImageUrl ? (
+                          <span className="commons-photo__cover is-cover">Cover</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="commons-photo__cover"
+                            onClick={() => void useCommonsCover(c.thumbUrl!)}
+                          >
+                            Use as cover
+                          </button>
+                        )
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
