@@ -14,7 +14,7 @@ import { hourAt, pickRadarFrame, RAINVIEWER_INDEX, radarTileUrl, type RadarIndex
 import { Cloud, Droplets, Sun, UiIcon, WeatherGlyph, Wind, X, popupSvg } from '../components/UiIcon.js';
 import { AirCurrentsOverlay } from '../map/airCurrents.js';
 import {
-  CLICKABLE, initFeedLayers, initLayers, PLANE_LAYERS, setImagery, setLayerVisible, setTerrain3d, STYLE_URL, updateCandidates, updateDraft, updateRoads, ROADS_MIN_ZOOM,
+  CLICKABLE, initFeedLayers, initLayers, PLANE_LAYERS, setImagery, setLayerVisible, setTerrain3d, STYLE_URL, STYLE_URL_DARK, updateCandidates, updateDraft, updateRoads, ROADS_MIN_ZOOM,
   updateMood, updatePlacesAndSpots, updatePlanes, updateRail, updateRays, setNearbyHighlight, updateShadows, updateTrains, updateWedges,
   TRAIN_LAYERS, setTrains3d, updatePlanePositions, hiddenLayers, setRadarFrame, FIRE_LAYERS, updateFires, updateCameras, EVENT_LAYERS, updateEvents,
 } from '../map/layers.js';
@@ -22,6 +22,7 @@ import { due, MotionTracker, planePredict, trainPredict } from '../map/motion.js
 import { carriageCount } from '../map/trains3d.js';
 import { collectRailTiles, RailSnapper } from '../map/railSnap.js';
 import { goodNow, sunPos } from '../map/sun.js';
+import { loadMapThemePreference, MAP_THEME_PREFERENCES, mapThemeFor, saveMapThemePreference, type MapThemePreference, type ResolvedMapTheme } from '../map/mapTheme.js';
 import { Legend, Swatch } from '../components/Legend.js';
 import { MapMenus } from '../components/MapMenus.js';
 import { NearbyList } from '../components/NearbyList.js';
@@ -90,6 +91,8 @@ function candidateChipLabels(c: Candidate): { labels: string[]; more: number } {
 type Selection = { type: 'spot' | 'place' | 'candidate' | 'route'; id: string } | null;
 type Editing = { type: 'spot'; draft: SpotDraft } | { type: 'place'; draft: PlaceDraft } | { type: 'route'; draft: RouteDraft } | null;
 const TRAINS_POLL_MS = 20_000; // matches the server's realtime cache
+/** Auto theme is re-checked this often, so a sunset or sunrise switch lands within half a minute. */
+const THEME_TICK_MS = 30_000;
 /** Follow mode re-centres the camera this often, with a linear ease of the same length so the motion is continuous. */
 const FOLLOW_EASE_MS = 1000;
 
@@ -165,12 +168,25 @@ export default function MapPage({ user }: { user: User | null }) {
   const [sunAnchorBearing, setSunAnchorBearing] = useState<number | null>(null);
   const [terrain, setTerrainOn] = useState(false);
   const [goodOnly, setGoodOnly] = useState(false);
-  const [centre, setCentre] = useState({ lat: -33.419, lng: 149.577 });
-  const [view, setView] = useState(0); // bumps on moveend, for zoom-scaled geometry and shadows
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const initialMapPoint = useRef(params.has('lat') && params.has('lng') && Number.isFinite(Number(params.get('lat'))) && Number.isFinite(Number(params.get('lng'))) && Math.abs(Number(params.get('lat'))) <= 90 && Math.abs(Number(params.get('lng'))) <= 180
     ? { lat: Number(params.get('lat')), lng: Number(params.get('lng')) } : null);
+  // The centre must be right before the map exists, so Auto resolves the theme for the place being opened.
+  const [centre, setCentre] = useState({ lat: initialMapPoint.current?.lat ?? -33.419, lng: initialMapPoint.current?.lng ?? 149.577 });
+  const [view, setView] = useState(0); // bumps on moveend, for zoom-scaled geometry and shadows
+  // Basemap theme: the saved preference (auto by default) and the theme it currently resolves to.
+  const [themePref, setThemePref] = useState<MapThemePreference>(loadMapThemePreference);
+  const [theme, setTheme] = useState<ResolvedMapTheme>(() => mapThemeFor(themePref, new Date(), centre.lat, centre.lng));
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const centreRef = useRef(centre);
+  centreRef.current = centre;
+  /** The style the map is actually showing; setStyle is async, so it is updated when the switch starts. */
+  const appliedTheme = useRef<ResolvedMapTheme>(theme);
+  const styleGeneration = useRef(0);
+  /** Bumped after a style switch re-adds our sources and layers, so every data effect applies itself again. */
+  const [styleEpoch, setStyleEpoch] = useState(0);
   const { time, setTime } = useMapTime();
 
   const sunAnchorController = useRef<SunAnchorController | null>(null);
@@ -210,7 +226,7 @@ export default function MapPage({ user }: { user: User | null }) {
   useEffect(() => {
     if (!map) return;
     return pluginRegistry.attachMap({ map, isInteractive: () => interactive.current, createPopup: () => new Popup() });
-  }, [map]);
+  }, [map, styleEpoch]);
   // One panel at a time: a core panel (spot, place, route, editor) closes a plugin's, and a plugin's clears the selection.
   useEffect(() => { if (selected || editing) pluginRegistry.closeSidePanels(); }, [selected, editing]);
   const { planes: planesOn, rail: railOn, trains: trainsOn, candidates: candidatesOn, imagery, weather: weatherOn, fires: firesOn, cameras: camerasOn, events: eventsOn } = vis;
@@ -255,7 +271,7 @@ export default function MapPage({ user }: { user: User | null }) {
     let m: MlMap;
     try {
       const point = initialMapPoint.current;
-      m = new MlMap({ container: container.current!, style: STYLE_URL, center: point ? [point.lng, point.lat] : [149.577, -33.419], zoom: point ? 15 : 10, maxPitch: 70 });
+      m = new MlMap({ container: container.current!, style: themeRef.current === 'dark' ? STYLE_URL_DARK : STYLE_URL, center: point ? [point.lng, point.lat] : [149.577, -33.419], zoom: point ? 15 : 10, maxPitch: 70 });
     } catch (e) {
       setError((e as Error).message);
       return;
@@ -269,13 +285,71 @@ export default function MapPage({ user }: { user: User | null }) {
     m.once('load', () => m.getContainer().querySelector('.maplibregl-compact-show')?.classList.remove('maplibregl-compact-show'));
     const onMove = () => {
       const c = m.getCenter();
-      setCentre({ lat: c.lat, lng: c.lng });
+      // moveend also fires for a resize or a no-op ease; only re-render when the centre really moved.
+      setCentre((prev) => (Math.abs(prev.lat - c.lat) < 1e-6 && Math.abs(prev.lng - c.lng) < 1e-6 ? prev : { lat: c.lat, lng: c.lng }));
       setView((v) => v + 1);
       try { localStorage.setItem(MAP_CENTRE_KEY, JSON.stringify({ lat: c.lat, lng: c.lng })); } catch { /* private mode */ }
     };
     m.on('moveend', onMove);
     return () => m.remove();
   }, []);
+
+  // Auto theme follows the sun at the map centre. Re-checking every half minute catches a sunrise or
+  // sunset within that window without re-rendering when nothing changed.
+  useEffect(() => {
+    const update = () => {
+      const next = mapThemeFor(themePref, new Date(), centre.lat, centre.lng);
+      if (next === themeRef.current) return;
+      themeRef.current = next;
+      setTheme(next);
+    };
+    update();
+    const id = window.setInterval(update, THEME_TICK_MS);
+    return () => window.clearInterval(id);
+  }, [themePref, centre.lat, centre.lng]);
+
+  // Switching the basemap style wipes every source, layer and paint value we added. Re-run the two
+  // initialisers once the new style has loaded, then bump styleEpoch so the data/visibility effects
+  // below put spots, routes, feeds, weather and the selection back. The camera and DOM markers survive
+  // setStyle unchanged; the selected feature is React state, so it comes back with the data.
+  useEffect(() => {
+    if (!map || appliedTheme.current === theme) return;
+    appliedTheme.current = theme;
+    const el = map.getContainer();
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+    if (!reducedMotion) {
+      el.classList.add('maptheme--fading');
+      fadeTimer = setTimeout(() => el.classList.remove('maptheme--fading'), 2500); // never leave it faded
+    }
+    const generation = ++styleGeneration.current;
+    const clearFade = () => {
+      if (fadeTimer) clearTimeout(fadeTimer);
+      el.classList.remove('maptheme--fading');
+    };
+    const apply = () => {
+      if (generation !== styleGeneration.current) return; // a newer choice superseded this switch
+      // diff:true usually removes our runtime layers (they are not in the fetched style); rebuild only if so.
+      if (!map.getSource('spots')) {
+        initLayers(map);
+        initFeedLayers(map);
+      }
+      setStyleEpoch((epoch) => epoch + 1);
+      clearFade();
+    };
+    map.once('style.load', apply);
+    map.setStyle(theme === 'dark' ? STYLE_URL_DARK : STYLE_URL, { diff: true });
+    return () => {
+      map.off('style.load', apply);
+      clearFade();
+    };
+  }, [map, theme]);
+
+  /** Pick Auto, Light or Dark and remember it; the resolved theme follows from the preference. */
+  function setThemePreference(preference: MapThemePreference) {
+    setThemePref(preference);
+    saveMapThemePreference(preference);
+  }
 
   useEffect(() => { void reload(); }, []);
 
@@ -291,7 +365,7 @@ export default function MapPage({ user }: { user: User | null }) {
     if (!railEffectiveOn || rail) return;
     api.rail().then(setRail).catch(() => {});
   }, [railEffectiveOn, rail]);
-  useEffect(() => { if (map) { updateRail(map, rail ?? { type: 'FeatureCollection', features: [] }); setLayerVisible(map, ['rail-lines', 'rail-industrial'], railEffectiveOn); } }, [map, rail, railEffectiveOn]);
+  useEffect(() => { if (map) { updateRail(map, rail ?? { type: 'FeatureCollection', features: [] }); setLayerVisible(map, ['rail-lines', 'rail-industrial'], railEffectiveOn); } }, [map, rail, railEffectiveOn, styleEpoch]);
   useEffect(() => {
     if (!map) return;
     const restore = () => {
@@ -309,7 +383,7 @@ export default function MapPage({ user }: { user: User | null }) {
       map.off('style.load', apply);
       restore();
     };
-  }, [map, railEffectiveOn]);
+  }, [map, railEffectiveOn, styleEpoch]);
 
   // Planes: on demand, cached 10s server-side, refreshed every 15s while on and the tab is visible.
   useEffect(() => {
@@ -339,7 +413,7 @@ export default function MapPage({ user }: { user: User | null }) {
     tick();
     const id = setInterval(tick, 15_000);
     return () => { stop = true; clearInterval(id); };
-  }, [map, planesOn, centre.lat, centre.lng, time]);
+  }, [map, planesOn, centre.lat, centre.lng, time, styleEpoch]);
 
   // Trains: live positions *now* (not the slider time), polled while on and the tab is visible.
   useEffect(() => {
@@ -381,7 +455,7 @@ export default function MapPage({ user }: { user: User | null }) {
       stop = true; clearInterval(id); if (pending) clearTimeout(pending);
       map.off('sourcedata', onSource); document.removeEventListener('visibilitychange', tick);
     };
-  }, [map, trainsOn]);
+  }, [map, trainsOn, styleEpoch]);
 
   // Candidates: OSM points of interest, fetched by bbox while the layer is on.
   useEffect(() => {
@@ -392,7 +466,7 @@ export default function MapPage({ user }: { user: User | null }) {
     const b = map.getBounds();
     api.candidates(`${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()}`).then((c) => { if (!stop) { setCandidates(c); updateCandidates(map, c); } }).catch(() => {});
     return () => { stop = true; };
-  }, [map, candidatesOn, view]);
+  }, [map, candidatesOn, view, styleEpoch]);
 
   // Road quality: OSM roads graded by surface, fetched per grid cell from z13 while the layer is on.
   useEffect(() => {
@@ -402,7 +476,7 @@ export default function MapPage({ user }: { user: User | null }) {
     if (!on) return setRoadsStatus('');
     if (map.getZoom() < ROADS_MIN_ZOOM) return setRoadsStatus('zoom');
     loadRoads(map, api.roads, setRoadsStatus);
-  }, [map, vis['road-quality'], view]);
+  }, [map, vis['road-quality'], view, styleEpoch]);
 
   // NSW RFS fire incidents: fetched on mount and polled every 5 min.
   useEffect(() => {
@@ -417,7 +491,7 @@ export default function MapPage({ user }: { user: User | null }) {
     if (!map) return;
     setLayerVisible(map, FIRE_LAYERS, !!firesOn);
     if (firesOn) updateFires(map, fires);
-  }, [map, firesOn, fires]);
+  }, [map, firesOn, fires, styleEpoch]);
 
   // NSW Live Traffic cameras: fetched when the layer is on and polled every 10 min.
   useEffect(() => {
@@ -439,13 +513,13 @@ export default function MapPage({ user }: { user: User | null }) {
     load();
     const id = setInterval(load, 10 * 60_000);
     return () => { stop = true; clearInterval(id); };
-  }, [map, camerasOn]);
+  }, [map, camerasOn, styleEpoch]);
 
   useEffect(() => {
     if (map && camerasOn && cameraData.length > 0) {
       updateCameras(map, cameraData);
     }
-  }, [map, camerasOn, cameraData]);
+  }, [map, camerasOn, cameraData, styleEpoch]);
 
   // Event Scout events: fetched (and polled) only while the layer is on. A click opens the event over the map.
   const eventFeed = useEvents(!!eventsOn);
@@ -454,7 +528,7 @@ export default function MapPage({ user }: { user: User | null }) {
     if (!map) return;
     setLayerVisible(map, EVENT_LAYERS, !!eventsOn);
     if (eventsOn) updateEvents(map, eventFeed.events ?? []);
-  }, [map, eventsOn, eventFeed.events]);
+  }, [map, eventsOn, eventFeed.events, styleEpoch]);
 
   // Animation: move planes and trains between polls, at most every FRAME_MS, and only for shown layers.
   const trainById = useMemo(() => new Map(trainData.map((t) => [t.tripId, t])), [trainData]);
@@ -834,10 +908,10 @@ export default function MapPage({ user }: { user: User | null }) {
   const highlight = spotDraft?.id ?? (spotDraft ? '__draft' : selectedSpot?.id ?? null);
   useEffect(() => {
     if (map) updatePlacesAndSpots(map, places, shownSpots, (s) => goodNow(s, time), highlight);
-  }, [map, places, shownSpots, highlight, timeKey]);
+  }, [map, places, shownSpots, highlight, timeKey, styleEpoch]);
   useEffect(() => {
     if (map) updateWedges(map, shownSpots, (s) => goodNow(s, time), highlight);
-  }, [view]);
+  }, [map, shownSpots, highlight, timeKey, view, styleEpoch]);
 
   useEffect(() => {
     if (!map) return;
@@ -845,7 +919,7 @@ export default function MapPage({ user }: { user: User | null }) {
     const draft = routeDraft ? { ...draftToRoute(routeDraft), staging: null } as Route : null;
     const shown = draft ? (routeDraft?.id ? routes.map((r) => r.id === routeDraft.id ? draft : r) : [...routes, draft]) : routes;
     updateRoutes(map, shown, routeDraft?.id ?? selectedRoute?.id ?? null);
-  }, [map, routes, routeDraft, selectedRoute?.id]);
+  }, [map, routes, routeDraft, selectedRoute?.id, styleEpoch]);
 
   const displayOrigin = resolveDisplayOrigin({
     sunAnchor,
@@ -857,11 +931,11 @@ export default function MapPage({ user }: { user: User | null }) {
     if (!map) return;
     updateMood(map, sunPos(time, centre.lat, centre.lng));
     updateRays(map, displayOrigin, time);
-  }, [map, time, centre.lat, centre.lng, displayOrigin.lat, displayOrigin.lng, view]);
+  }, [map, time, centre.lat, centre.lng, displayOrigin.lat, displayOrigin.lng, view, styleEpoch]);
 
   useEffect(() => {
     if (map) updateSelectedBearingProjection(map, sunAnchor, sunAnchorBearing);
-  }, [map, sunAnchor?.lat, sunAnchor?.lng, sunAnchorBearing, view]);
+  }, [map, sunAnchor?.lat, sunAnchor?.lng, sunAnchorBearing, view, styleEpoch]);
 
   // Shadows: throttled, on moveend and on time change.
   const shadowTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -872,7 +946,7 @@ export default function MapPage({ user }: { user: User | null }) {
       const c = map.getCenter();
       updateShadows(map, sunPos(time, c.lat, c.lng));
     }, 150);
-  }, [map, time, view]);
+  }, [map, time, view, styleEpoch]);
   // Newly loaded building tiles need a pass too, at whatever the time is by then.
   const timeRef = useRef(time);
   timeRef.current = time;
@@ -881,9 +955,9 @@ export default function MapPage({ user }: { user: User | null }) {
     const onIdle = () => { const c = map.getCenter(); updateShadows(map, sunPos(timeRef.current, c.lat, c.lng)); };
     map.once('idle', onIdle);
     return () => { map.off('idle', onIdle); };
-  }, [map, view]);
+  }, [map, view, styleEpoch]);
 
-  useEffect(() => { if (map) setImagery(map, imagery); }, [map, imagery]);
+  useEffect(() => { if (map) setImagery(map, imagery); }, [map, imagery, styleEpoch]);
 
   // Weather: RainViewer radar frames (index refreshed every 10 min) and an Open-Meteo readout for the map centre.
   const [radarIdx, setRadarIdx] = useState<RadarIndex | null>(null);
@@ -902,7 +976,7 @@ export default function MapPage({ user }: { user: User | null }) {
   const radarFrame = radarIdx ? pickRadarFrame(radarIdx, time.getTime()) : null;
   useEffect(() => {
     if (map) setRadarFrame(map, radarIdx && radarFrame ? radarTileUrl(radarIdx.host, radarFrame) : null, !!weatherOn);
-  }, [map, weatherOn, radarIdx?.host, radarFrame?.path]);
+  }, [map, weatherOn, radarIdx?.host, radarFrame?.path, styleEpoch]);
   const [forecast, setForecast] = useState<WeatherForecast | null>(null);
   useEffect(() => {
     if (!weatherOn && !terrain) return; // the readout needs it, and so does the 3D sky
@@ -912,7 +986,7 @@ export default function MapPage({ user }: { user: User | null }) {
   // 3D sky: blue by day, sunset tints, grey under cloud, rain or fog at the map time.
   useEffect(() => {
     if (map) map.setSky(sunLook(sunPos(time, centre.lat, centre.lng), hourAt(forecast, time.getTime())).sky);
-  }, [map, time, centre.lat, centre.lng, forecast]);
+  }, [map, time, centre.lat, centre.lng, forecast, styleEpoch]);
   const wxHour = weatherOn ? hourAt(forecast, time.getTime()) : null;
   const wxNight = sunPos(time, centre.lat, centre.lng).altitude < 0;
   const [windGrid, setWindGrid] = useState<WindGridResponse | null>(null);
@@ -946,8 +1020,15 @@ export default function MapPage({ user }: { user: User | null }) {
     setLayerVisible(map, groups.buildings.filter((id) => map.getLayer(id)?.type === 'fill-extrusion'), vis.buildings && terrain);
     // In 3D terrain mode, hide the 2D hillshade layer to avoid duplicate DEM tile fetching and RTT slope shading
     setLayerVisible(map, ['hillshade'], vis.terrain && !terrain);
-  }, [map, vis, terrain]);
-  useEffect(() => { if (map) setTerrain3d(map, terrain); }, [map, terrain]);
+  }, [map, vis, terrain, styleEpoch]);
+  const terrainEpoch = useRef(styleEpoch);
+  useEffect(() => {
+    if (!map) return;
+    // After a style switch the terrain is gone too; restoring it must not ease the camera the user set.
+    const restoring = terrainEpoch.current !== styleEpoch;
+    terrainEpoch.current = styleEpoch;
+    setTerrain3d(map, terrain, { animate: !restoring });
+  }, [map, terrain, styleEpoch]);
 
   const placeDraft = editing?.type === 'place' ? editing.draft : null;
   const placeDraftRef = useRef<PlaceDraft | null>(null);
@@ -962,7 +1043,7 @@ export default function MapPage({ user }: { user: User | null }) {
   }));
   useEffect(() => {
     if (map) updateDraft(map, placeDraft?.coords ?? [], placeDraft?.kind ?? 'polygon');
-  }, [map, placeDraft]);
+  }, [map, placeDraft, styleEpoch]);
   useEffect(() => {
     vertexMarkers.current.update(map, placeDraft?.coords ?? [], mode === 'draw' && !!placeDraft && placeDraft.coords.length > 0, (index, at) => {
       const draft = placeDraftRef.current;
@@ -1197,7 +1278,7 @@ export default function MapPage({ user }: { user: User | null }) {
       map.off('mousemove', move);
       if (moveRaf) cancelAnimationFrame(moveRaf);
     };
-  }, [map]);
+  }, [map, styleEpoch]);
 
   useEffect(() => {
     if (map) map.getCanvas().style.cursor = mode === 'browse' ? '' : 'crosshair';
@@ -1384,6 +1465,22 @@ export default function MapPage({ user }: { user: User | null }) {
         )}
         <button className={`chip${imagery ? ' active' : ''}`} onClick={() => toggle('imagery')}><Swatch cat={category('imagery')} />{category('imagery').label}</button>
         <button className={`chip${terrain ? ' active' : ''}`} onClick={() => setTerrainOn(!terrain)}>3D</button>
+        <div className="themeswitch" role="group" aria-label="Map theme">
+          {MAP_THEME_PREFERENCES.map((pref) => (
+            <button
+              key={pref}
+              type="button"
+              className={`themeswitch__opt${themePref === pref ? ' active' : ''}`}
+              aria-pressed={themePref === pref}
+              title={pref === 'auto'
+                ? 'Light by day, dark from sunset to sunrise'
+                : `${pref === 'light' ? 'Always light' : 'Always dark'} basemap, whatever the time`}
+              onClick={() => setThemePreference(pref)}
+            >
+              {pref === 'auto' ? 'Auto' : pref === 'light' ? 'Light' : 'Dark'}
+            </button>
+          ))}
+        </div>
         <MapMenus menus={[
           { label: 'Layers', items: [
             { key: 'weather', label: category('weather').label, swatch: <Swatch cat={category('weather')} />, on: weatherOn, title: 'Rain radar (RainViewer, recent past only) and the forecast at the map centre for the map time', onSelect: () => toggle('weather') },

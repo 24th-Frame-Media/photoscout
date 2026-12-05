@@ -13,13 +13,14 @@ const SHADOW_COLOR = '#0a0c1a';
 import { altitudeM, flatPlaneRotation, pitchBlend, planeLabel, planeShadowPos, zoomBlend } from './planes3d.js';
 import { Planes3dLayer } from './planes3dLayer.js';
 import { Trains3dLayer, trainsNo3d, type Train3d } from './trains3dLayer.js';
-import { registerTerrainShadowProtocol, setBuildingShadows, setTerrainShadowSun, setTerrainShadowTerrain, SHADOW_RASTER_MAX_Z } from './terrainShadowSource.js';
+import { registerTerrainShadowProtocol, resetTerrainShadowState, setBuildingShadows, setTerrainShadowSun, setTerrainShadowTerrain, SHADOW_RASTER_MAX_Z } from './terrainShadowSource.js';
 import { RADAR_MAX_NATIVE_Z } from './weather.js';
 import { moodAt, moonPos, sunPos, sunriseSunset } from './sun.js';
 import { SELECTED_BEARING_PROJECTION_SOURCE } from './sunAnchor.js';
 import { initRouteLayers } from './routeLayer.js';
 
 export const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+export const STYLE_URL_DARK = 'https://tiles.openfreemap.org/styles/dark';
 export const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 export const TERRARIUM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 export const NIGHT_LIGHTS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png';
@@ -27,6 +28,9 @@ const FONT = ['Noto Sans Regular'];
 
 export const CHILD_SPOT_ZOOM = 13;
 export const SHADOW_ZOOM = 15;
+
+/** Maps that already have the feed layers' pitch/zoom/source listeners bound. */
+const feedListeners = new WeakSet<MlMap>();
 
 type FC = GeoJSON.FeatureCollection;
 const empty = (): FC => ({ type: 'FeatureCollection', features: [] });
@@ -46,7 +50,21 @@ export function buildingLayerIds(map: MlMap): string[] {
 export const DEM_SOURCE = { type: 'raster-dem' as const, tiles: [TERRARIUM], tileSize: 256, maxzoom: 14, encoding: 'terrarium' as const,
   attribution: 'Terrain: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>' };
 
+/**
+ * `setStyle` replaces every source, layer and paint value on the map, while the module caches that
+ * avoid re-applying unchanged paint still believe their value is live. Forget them so the pass that
+ * follows a style switch (see MapPage's styleEpoch) writes everything again.
+ */
+export function resetStyleState(map: MlMap) {
+  lastLight.delete(map);
+  lastBuildingShade.delete(map);
+  shadowState.delete(map);
+  lastSun.delete(map);
+  resetTerrainShadowState(map);
+}
+
 export function initLayers(map: MlMap) {
+  resetStyleState(map);
   try { map.setSourceTileLodParams(4.0, 1.8); } catch { /* ignore */ }
   useOvertureBuildings(map);
   const layers = styleLayers(map);
@@ -168,6 +186,8 @@ export function initLayers(map: MlMap) {
 
 /** Phase 3: planes, rail, trains, candidates. Kept separate from initLayers, called once alongside it. */
 export function initFeedLayers(map: MlMap) {
+  // The style switch drops the radar source, so the remembered frame URL must be applied again.
+  radarUrl = '';
   // Precipitation radar (RainViewer): tiles are swapped per frame by setRadarFrame; sits under our overlays.
   map.addSource('radar', { type: 'raster', tiles: [], tileSize: 256, maxzoom: RADAR_MAX_NATIVE_Z,
     attribution: 'Radar © <a href="https://www.rainviewer.com/">RainViewer</a>' });
@@ -213,9 +233,20 @@ export function initFeedLayers(map: MlMap) {
     'text-rotation-alignment': 'map', 'text-pitch-alignment': 'map', 'text-allow-overlap': true, 'text-ignore-placement': true,
   }, paint: { 'text-color': '#dfe7ff', 'text-halo-color': '#0e1014', 'text-halo-width': 1.2, 'text-opacity': 0 } }, 'planes');
   planes3d = new Planes3dLayer();
+  // diff:true keeps custom layers (they have no source to diff), so clear ours before re-adding.
+  if (map.getLayer('planes-3d')) map.removeLayer('planes-3d');
   map.addLayer(planes3d);
   if (map.getLayer('planes-3d')) map.setLayoutProperty('planes-3d', 'visibility', 'none');
-  map.on('pitch', () => applyPlanePitch(map));
+  // Pitch/zoom/source listeners belong to the map, not the style: bind them once, however often the
+  // feed layers are rebuilt after a theme switch.
+  if (!feedListeners.has(map)) {
+    feedListeners.add(map);
+    map.on('pitch', () => applyPlanePitch(map));
+    map.on('pitch', () => applyTrainPitch(map));
+    map.on('zoom', () => applyTrainPitch(map));
+    // Terrain arriving lets trains that were waiting on it go 3D.
+    map.on('sourcedata', (e) => { if (!hiddenLayers.has('trains') && e.sourceId === 'terrain' && e.isSourceLoaded) map.triggerRepaint(); });
+  }
   applyPlanePitch(map);
 
   // Trains: live (realtime position) vs scheduled (interpolated).
@@ -230,12 +261,9 @@ export function initFeedLayers(map: MlMap) {
   } });
   // 3D trains (pitched view): box carriages along the track; cross-fade with the flat markers (applyTrainPitch).
   trains3d = new Trains3dLayer();
+  if (map.getLayer('trains-3d')) map.removeLayer('trains-3d');
   map.addLayer(trains3d, 'trains');
   if (map.getLayer('trains-3d')) map.setLayoutProperty('trains-3d', 'visibility', 'none');
-  map.on('pitch', () => applyTrainPitch(map));
-  map.on('zoom', () => applyTrainPitch(map));
-  // Terrain arriving lets trains that were waiting on it go 3D.
-  map.on('sourcedata', (e) => { if (!hiddenLayers.has('trains') && e.sourceId === 'terrain' && e.isSourceLoaded) map.triggerRepaint(); });
   applyTrainPitch(map);
 
   // Nearby list hover: a ring around the hovered plane or train.
@@ -559,9 +587,10 @@ export function setImagery(map: MlMap, on: boolean) {
   map.setLayoutProperty('imagery', 'visibility', on ? 'visible' : 'none');
 }
 
-export function setTerrain3d(map: MlMap, on: boolean) {
+export function setTerrain3d(map: MlMap, on: boolean, { animate = true }: { animate?: boolean } = {}) {
   map.setTerrain(on ? { source: 'terrain', exaggeration: 1.4 } : null);
-  map.easeTo({ pitch: on ? 60 : 0, duration: 600 });
+  // Restoring terrain after a style switch must not move the camera the user chose.
+  if (animate) map.easeTo({ pitch: on ? 60 : 0, duration: 600 });
   if (on) {
     try {
       // Cheaper terrain mesh/textures; pokes MapLibre internals, so a version bump must not throw.
@@ -599,6 +628,8 @@ function paint(map: MlMap, layer: string, prop: Parameters<MlMap["setPaintProper
 
 const lastLight = new WeakMap<MlMap, string>();
 const lastBuildingShade = new WeakMap<MlMap, string>();
+/** The night tint is a hint, not a blackout: keep the basemap readable under it in either theme. */
+const NIGHT_TINT_MAX = 0.3;
 export function updateMood(map: MlMap, sun: { azimuth: number; altitude: number }) {
   const up = sun.altitude > 0;
   paint(map, 'hillshade', 'hillshade-illumination-direction', sun.azimuth);
@@ -607,9 +638,12 @@ export function updateMood(map: MlMap, sun: { azimuth: number; altitude: number 
   paint(map, 'hillshade', 'hillshade-highlight-color', up ? (sun.altitude < 8 ? 'rgba(255,190,120,0.55)' : 'rgba(255,255,255,0.4)') : 'rgba(0,0,0,0)');
   paint(map, 'hillshade', 'hillshade-shadow-color', up ? 'rgba(20,20,40,0.2)' : 'rgba(0,0,10,0.5)');
   const mood = moodAt(sun.altitude);
+  // The tint exists to give the light basemap a time of day. With a real dark basemap (and an explicit
+  // Light choice at night) a near-opaque night tint would black the map out, so cap it at dusk/night.
+  const tint = Math.min(mood.opacity, NIGHT_TINT_MAX);
   paint(map, 'mood', 'fill-color', mood.color);
-  paint(map, 'mood', 'fill-opacity', mood.opacity);
-  paint(map, 'imagery', 'raster-brightness-max', Math.max(0.35, 1 - mood.opacity * 0.9));
+  paint(map, 'mood', 'fill-opacity', tint);
+  paint(map, 'imagery', 'raster-brightness-max', Math.max(0.35, 1 - tint * 0.9));
   // Night lights only mean something after dark: none while the sun is up, full from the end of civil twilight (-6°).
   paint(map, 'night-lights', 'raster-opacity', 0.7 * Math.min(1, Math.max(0, -sun.altitude / 6)));
   // 3D buildings: lit from the sun's direction, warm near the horizon, dim and flat at night.

@@ -99,3 +99,8 @@ export function setTerrainShadowTerrain(map: MlMap, on: boolean) {
   s.terrain = on;
   apply(map, s, true);
 }
+
+/** A style switch replaces the raster source: forget the applied URL so the next pass sets its tiles again. */
+export function resetTerrainShadowState(map: MlMap) {
+  state.delete(map);
+}

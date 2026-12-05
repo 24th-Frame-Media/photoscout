@@ -7,7 +7,7 @@ import { addProtocol, type Map as MlMap, type FilterSpecification, type VectorTi
 import { Protocol } from 'pmtiles';
 
 const STAC = 'https://stac.overturemaps.org/catalog.json';
-const PINNED = '2026-09-23.0'; // used until the catalog answers; old releases are removed after a while
+const PINNED = '2026-11-18.0'; // used until the catalog answers; old releases are removed after a while
 export const overtureBuildingsUrl = (release: string) => `pmtiles://https://tiles.overturemaps.org/${release}/buildings.pmtiles`;
 
 /** Newest release id among the STAC catalog's children ("2026-09-23.0"), or null. */

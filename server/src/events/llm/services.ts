@@ -31,6 +31,7 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   gemini: 'Gemini',
+  tokenrouter: 'TokenRouter',
 };
 
 /**

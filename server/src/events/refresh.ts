@@ -10,6 +10,7 @@ import {
 import { MAX_DURATION_MS } from './shared/when.js';
 import { CATEGORY_TREE } from './categories.js';
 import { photoScore } from './photoScore.js';
+import { allevents } from './sources/allevents.js';
 import { crawlerSource, sendCrawlerVerdicts } from './sources/crawler.js';
 import { eventbrite } from './sources/eventbrite.js';
 import { facebook } from './sources/facebook.js';
@@ -30,7 +31,7 @@ import { getPluginEventSource, listPluginEventSources, normalizePluginRawEvents 
 import type { PluginRawEvent } from '../plugins/types.js';
 
 export const ADAPTERS: EventSourceAdapter[] = [
-  ticketmaster, seatgeek, eventbrite, facebook, websearch, icalSource, midnightspec, crawlerSource,
+  allevents, ticketmaster, seatgeek, eventbrite, facebook, websearch, icalSource, midnightspec, crawlerSource,
 ];
 
 export function allAdapters(): EventSourceAdapter[] {

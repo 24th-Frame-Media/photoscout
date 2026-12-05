@@ -8,6 +8,7 @@ import { openaiProvider } from './providers/openai.js';
 import { opencodeProvider } from './providers/opencode.js';
 import { openrouterProvider } from './providers/openrouter.js';
 import { systemoneProvider } from './providers/systemone.js';
+import { tokenrouterProvider } from './providers/tokenrouter.js';
 import {
   LlmError,
   type DecisionRequest,
@@ -39,6 +40,7 @@ const registry: Record<ProviderId, Provider> = {
   openai: openaiProvider,
   anthropic: anthropicProvider,
   gemini: geminiProvider,
+  tokenrouter: tokenrouterProvider,
 };
 
 let providers: Record<ProviderId, Provider> = registry;

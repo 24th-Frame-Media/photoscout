@@ -402,6 +402,7 @@ export const DEFAULT_SETTINGS: Settings = {
   matrixAccessToken: '',
   appUrl: '',
   enabledSources: {
+    allevents: true,
     ticketmaster: true,
     seatgeek: true,
     eventbrite: true,

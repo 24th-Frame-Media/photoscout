@@ -179,6 +179,7 @@ const PROVIDER_NAME: Record<ProviderId, string> = {
   openai: 'OpenAI',
   anthropic: 'Claude',
   gemini: 'Gemini',
+  tokenrouter: 'TokenRouter',
 };
 
 const PROVIDER_LABEL: Record<ProviderId, string> = {
@@ -189,6 +190,7 @@ const PROVIDER_LABEL: Record<ProviderId, string> = {
   openai: 'OpenAI or compatible',
   anthropic: 'Anthropic Claude',
   gemini: 'Google Gemini',
+  tokenrouter: 'TokenRouter (OpenAI-compatible router)',
 };
 
 const ROLE_LABEL: [LlmRole, string][] = [
@@ -206,6 +208,7 @@ const ROLES_FOR_PROVIDER: Record<ProviderId, readonly LlmRole[]> = {
   openai: ['decision', 'text', 'vision', 'chat'],
   anthropic: ['text', 'vision', 'chat'],
   gemini: ['text', 'vision', 'chat'],
+  tokenrouter: ['text', 'vision', 'chat'],
 };
 
 const ADDRESS_PLACEHOLDER: Partial<Record<ProviderId, string>> = {
@@ -214,6 +217,7 @@ const ADDRESS_PLACEHOLDER: Partial<Record<ProviderId, string>> = {
   opencode: 'https://opencode.ai/zen/v1 (leave blank for default)',
   systemone: 'http://localhost:11434/v1 or https://.../v1/systemone',
   openai: 'https://api.openai.com/v1',
+  tokenrouter: 'https://api.tokenrouter.io/v1 (leave blank for default)',
 };
 
 const MODEL_PLACEHOLDER: Record<ProviderId, string> = {
@@ -224,6 +228,7 @@ const MODEL_PLACEHOLDER: Record<ProviderId, string> = {
   openai: 'model name',
   anthropic: 'e.g. claude-sonnet-4-5',
   gemini: 'e.g. gemini-2.5-flash',
+  tokenrouter: 'e.g. deepseek/deepseek-v4.1-flash-1017-free or auto:balance',
 };
 
 const KEY_OPTIONAL = new Set<ProviderId>(['ollama', 'systemone', 'opencode']);
@@ -823,6 +828,13 @@ function ServiceCard({
         <p className="hint aihint--tight">
           Any local or hosted System One / Decisions server (local Ollama <code>/v1/systemone</code>, TypeSafe API,
           vLLM, or a custom gateway). Paste either the root URL or the full <code>/systemone</code> / <code>/decisions</code> URL.
+        </p>
+      )}
+      {svc.provider === 'tokenrouter' && (
+        <p className="hint aihint--tight">
+          One key for OpenAI, Anthropic, Gemini and DeepSeek models. Model IDs use the router&apos;s names, e.g.{' '}
+          <code>deepseek/deepseek-v4.1-flash-1017-free</code>, <code>anthropic:claude-sonnet-4-5</code>, or{' '}
+          <code>auto:balance</code>. Chat and vision only; TokenRouter has no System One decisions API.
         </p>
       )}
 

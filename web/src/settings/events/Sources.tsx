@@ -1,4 +1,4 @@
-import { Armchair, Bug, Calendar, Car, Globe, Link2, Search, Ticket, UiIcon, X } from '../../components/UiIcon.js';
+import { Armchair, Bug, Calendar, Car, Globe, Link2, List, Search, Ticket, UiIcon, X } from '../../components/UiIcon.js';
 import { SaveBar, SecretField, SetUpNotice, StatusLine, useEventSettings } from './shared.js';
 
 /** The states the car-meet feed covers, in the order its own sitemap lists them. */
@@ -378,6 +378,32 @@ export default function Sources() {
             : `Reading ${draft.midnightspecStates.length} of 6 states.`}
         </p>
         <StatusLine status={statusFor('midnightspec')} />
+      </section>
+
+      <section>
+        <h2>
+          <UiIcon icon={List} size={18} /> AllEvents.in <span className="badge unofficial">unofficial</span>
+          <label className="toggle toggle--end">
+            <input
+              type="checkbox"
+              checked={draft.enabledSources.allevents !== false}
+              onChange={(e) =>
+                set({ enabledSources: { ...draft.enabledSources, allevents: e.target.checked } })
+              }
+            />{' '}
+            enabled
+          </label>
+        </h2>
+        <p className="hint">
+          Upcoming public events from{' '}
+          <a href="https://allevents.in" target="_blank" rel="noreferrer">
+            allevents.in
+          </a>{' '}
+          city pages, read from the structured data each page publishes. Needs no key. The page follows
+          the area's name — a Bathurst area reads allevents.in/bathurst — and a town the site does not
+          cover simply brings in nothing.
+        </p>
+        <StatusLine status={statusFor('allevents')} />
       </section>
 
       {s.sources

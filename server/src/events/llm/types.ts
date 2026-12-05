@@ -26,7 +26,8 @@ export type ProviderId =
   | 'systemone'
   | 'openai'
   | 'anthropic'
-  | 'gemini';
+  | 'gemini'
+  | 'tokenrouter';
 
 export const PROVIDER_IDS: readonly ProviderId[] = [
   'ollama',
@@ -36,6 +37,7 @@ export const PROVIDER_IDS: readonly ProviderId[] = [
   'openai',
   'anthropic',
   'gemini',
+  'tokenrouter',
 ];
 
 /** Providers that can speak the System One / Decisions API (`POST .../systemone` or `/decisions`). */

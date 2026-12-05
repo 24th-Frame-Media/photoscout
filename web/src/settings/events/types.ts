@@ -14,7 +14,7 @@ export interface SourceStatus {
 
 /** What a model service is used for: decisions (Jev/System One), listings, flyers, the chat bot. */
 export type LlmRole = 'decision' | 'text' | 'vision' | 'chat';
-export type ProviderId = 'ollama' | 'openrouter' | 'opencode' | 'systemone' | 'openai' | 'anthropic' | 'gemini';
+export type ProviderId = 'ollama' | 'openrouter' | 'opencode' | 'systemone' | 'openai' | 'anthropic' | 'gemini' | 'tokenrouter';
 /** Which service takes the next request when several can do the same job. */
 export type LlmStrategy = 'least_busy' | 'round_robin' | 'random';
 
