@@ -359,6 +359,20 @@ class PhotoScoutApiClient {
         .toList();
   }
 
+  /// Reference photos near a spot from Wikimedia Commons (read-only).
+  Future<List<CommonsImage>> spotCommons(String id) async {
+    final json = await _request(
+      'GET',
+      '/api/spots/${Uri.encodeComponent(id)}/commons',
+    ) as Map<String, dynamic>;
+    final list = json['images'];
+    if (list is! List) return const [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(CommonsImage.fromJson)
+        .toList();
+  }
+
   Future<SpotLightSummary> spotLight(String id, {int days = 7}) async {
     final json = await _request(
       'GET',

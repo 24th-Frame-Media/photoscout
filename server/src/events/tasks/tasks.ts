@@ -1,5 +1,5 @@
 import { getKv, getSettings, saveSettings, setKv } from '../db.js';
-import { archivePastEvents, getProgress, refreshAll } from '../refresh.js';
+import { archivePastEvents, FAST_EVENT_SOURCES, getProgress, isRefreshing, refreshAll } from '../refresh.js';
 import { runDensityScrape, runVenueDiscovery } from '../densityRefresh.js';
 import { pruneObservations } from '../density/store.js';
 import { runFlyerFetch, tidyFlyers } from '../flyerStore.js';
@@ -54,6 +54,9 @@ tasks.register({
   intervalMinutes: () => Math.max(60, getSettings().eventRefreshIntervalMinutes ?? 360),
   enabled: () => !paused('events'),
   setEnabled: (on) => setPaused('events', !on),
+  // Shared with events-watch below, so a fast pass can never be running while
+  // the hourly pass is: both rewrite the same rows and the same progress state.
+  lockGroup: 'events',
   run: async (log) => {
     const settings = getSettings();
     if (settings.lat == null || settings.lng == null) {
@@ -70,6 +73,35 @@ tasks.register({
     for (const line of progress.lines) log(line);
     const found = progress.found;
     return { ok: true, message: `${found} event${found === 1 ? '' : 's'} kept` };
+  },
+});
+
+/**
+ * The fast watch: the two cheap, cached feeds, re-read every 15 minutes.
+ *
+ * The hourly refresh stays as slow as it is because most sources cost a page
+ * load, a search query or a browser launch. AllEvents and Midnightspec cost one
+ * cached page per area, so polling just those in between is what lets a new
+ * listing appear close to when it is published. New rows go through the same
+ * tidying, placement and de-duplication, and then enrichment is woken so they
+ * are checked before the next full pass.
+ */
+tasks.register({
+  name: 'events-watch',
+  label: 'New event watch',
+  description: 'Check AllEvents and Midnightspec for new listings every 15 minutes.',
+  schedule: '*/5 * * * *',
+  intervalMinutes: () => Math.max(5, getSettings().fastEventRefreshMinutes ?? 15),
+  enabled: () => !paused('events-watch') && getSettings().lat != null && getSettings().lng != null,
+  setEnabled: (on) => setPaused('events-watch', !on),
+  lockGroup: 'events',
+  run: async () => {
+    // A full refresh already covers these sources, and running both at once
+    // would fight over the in-progress flag and the event table.
+    if (isRefreshing()) return { ok: true, message: 'full refresh running; skipped' };
+    await refreshAll({ only: [...FAST_EVENT_SOURCES] });
+    if (vettingOn()) void tasks.run('enrich');
+    return { ok: true, message: 'fast discovery pass complete' };
   },
 });
 

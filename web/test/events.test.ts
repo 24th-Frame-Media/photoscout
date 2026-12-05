@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CommunityEvent, EventItem } from '../src/api.js';
 import {
-  applyFilters, categoriesOf, COMMUNITY_CATEGORY, communityToItem, dateWindow, DEFAULT_AT_RADIUS_M, DEFAULT_FILTERS, dayKey, ELSEWHERE, type Filters, foldSeries, loadFilters, NEARBY, parseAtSpot, placeLabel, placesOf, saveFilters, UNKNOWN, formatWhen, groupByDay, isMultiDay, isOver, mergeEvents, multiDaySpan, isRecent, sourcesOf
+  applyFilters, categoriesOf, COMMUNITY_CATEGORY, communityToItem, dateWindow, DEFAULT_AT_RADIUS_M, DEFAULT_FILTERS, dayKey, ELSEWHERE, type Filters, foldSeries, loadFilters, NEARBY, parseAtSpot, placeLabel, placesOf, saveFilters, UNKNOWN, formatWhen, groupByDay, isMultiDay, isOver, mergeEvents, multiDaySpan, isRecent, sourcesOf,
+  compareEventStart, eventStartMs
 } from '../src/events.js';
 import { eventsGeoJSON } from '../src/map/layers.js';
 import { groupEventsByPlace } from '../src/map/eventStacks.js';
@@ -158,8 +159,8 @@ test('groupEventsByPlace: one stack per spot, led by the starred then going then
 test('applyFilters: at filters to a radius and drops events with no position', () => {
   const spot = { lat: -33.42, lng: 149.58 };
   const list = [
-    event('here', { lat: spot.lat + 0.0005, lng: spot.lng }),
-    event('far', { lat: spot.lat + 0.01, lng: spot.lng }),
+    event('here', { lat: spot.lat + 0.0005, lng: spot.lng, startTime: at(10, 10) }),
+    event('far', { lat: spot.lat + 0.01, lng: spot.lng, startTime: at(10, 11) }),
     event('nowhere'),
     event('hidden', { lat: spot.lat, lng: spot.lng, hidden: true }),
   ];
@@ -330,4 +331,79 @@ test('sort by category groups main category, then type, then date', () => {
     event('b', { startTime: at(10), category: 'Arts & culture', subcategory: 'Exhibition' }),
   ];
   assert.deepEqual(groups(applyFilters(list, { ...DEFAULT_FILTERS, sort: 'category' }, NOW)), ['b', 'a', 'z']);
+});
+
+// --- one start order for the list, the calendar and the server ----------------
+
+test('compareEventStart: offsets are read as instants, so the real order wins over the string', () => {
+  // 2030-01-10T09:00+11:00 is 2030-01-09T22:00Z, before 08:00Z the next day.
+  const sydney = event('sydney', { startTime: '2030-01-10T09:00:00+11:00' });
+  const utc = event('utc', { startTime: '2030-01-10T08:00:00Z' });
+  assert.ok(eventStartMs(sydney) < eventStartMs(utc));
+  assert.ok(utc.startTime < sydney.startTime, 'a string sort would put the UTC event first');
+  assert.deepEqual(groups([utc, sydney].sort(compareEventStart)), ['sydney', 'utc']);
+  assert.deepEqual(groups(applyFilters([utc, sydney], DEFAULT_FILTERS, NOW)), ['sydney', 'utc'], 'the date sort uses it too');
+  assert.equal(eventStartMs(event('bad', { startTime: 'soon' })), Number.POSITIVE_INFINITY);
+  assert.equal(eventStartMs(event('missing', { startTime: '' })), Number.POSITIVE_INFINITY);
+});
+
+test('compareEventStart: undated events sort last, and by title among themselves', () => {
+  const list = [
+    event('b', { startTime: 'soon', title: 'B' }),
+    event('timed', { startTime: at(11) }),
+    event('a', { startTime: '', title: 'A' }),
+  ];
+  assert.deepEqual(groups(list.sort(compareEventStart)), ['timed', 'a', 'b']);
+});
+
+test('compareEventStart: a date-only event leads a timed one at the same local midnight, in either input order', () => {
+  const midnight = new Date(2030, 0, 10, 0, 0).toISOString();
+  const allDay = event('allday', { startTime: midnight, dateOnly: true });
+  const timed = event('timed', { startTime: midnight, dateOnly: false });
+  assert.deepEqual(groups([timed, allDay].sort(compareEventStart)), ['allday', 'timed']);
+  assert.deepEqual(groups([allDay, timed].sort(compareEventStart)), ['allday', 'timed']);
+});
+
+test('compareEventStart: an earlier end wins the tie, a missing end goes last', () => {
+  const same = { startTime: at(11), endTime: null };
+  const list = [
+    event('no-end', { ...same }),
+    event('late-end', { ...same, endTime: at(11, 16) }),
+    event('early-end', { ...same, endTime: at(11, 12) }),
+  ];
+  assert.deepEqual(groups(list.sort(compareEventStart)), ['early-end', 'late-end', 'no-end']);
+});
+
+test('compareEventStart: identical dates fall back to title, case-insensitively, then group', () => {
+  const same = { startTime: at(11), endTime: at(11, 12) };
+  const list = [
+    event('b', { ...same, title: 'beta' }),
+    event('g3', { ...same, title: 'alpha' }),
+    event('g2', { ...same, title: 'Alpha' }),
+    event('a', { ...same, title: 'Alpha' }),
+  ];
+  // "alpha" and "Alpha" are one title; the group then breaks that tie.
+  assert.deepEqual(groups(list.sort(compareEventStart)), ['a', 'g2', 'g3', 'b']);
+});
+
+test('foldSeries keeps the first date of a series after the shared sort, not the input order', () => {
+  const sorted = mergeEvents([
+    event('s1-b', { series: 's1', startTime: at(12) }),
+    event('s1-a', { series: 's1', startTime: at(10) }),
+    event('x', { startTime: at(11) }),
+  ], []);
+  assert.deepEqual(groups(sorted), ['s1-a', 'x', 's1-b']);
+  const cards = foldSeries(sorted);
+  assert.deepEqual(cards.map((c) => c.ev.group), ['s1-a', 'x']);
+  assert.deepEqual(groups(cards[0].dates), ['s1-a', 's1-b'], 'the next matching date leads the card');
+});
+
+test('groupByDay: local midnight keeps each event on its own day, and a date-only event on the day it starts', () => {
+  const byDay = groupByDay([
+    event('late', { startTime: new Date(2030, 0, 10, 23, 59).toISOString() }),
+    event('all-day', { startTime: new Date(2030, 0, 11, 0, 0).toISOString(), dateOnly: true }),
+    event('early', { startTime: new Date(2030, 0, 11, 0, 1).toISOString() }),
+  ]);
+  assert.deepEqual([...byDay.keys()], ['2030-01-10', '2030-01-11']);
+  assert.deepEqual(groups(byDay.get('2030-01-11')!), ['all-day', 'early']);
 });

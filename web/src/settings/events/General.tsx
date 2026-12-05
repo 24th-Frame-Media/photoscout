@@ -135,6 +135,17 @@ export default function General() {
             onChange={(e) => set({ eventRefreshIntervalMinutes: Math.max(60, Number(e.target.value) || 360) })} />
           <span className="hint hint--flush">minutes</span>
         </div>
+        <div className="formrow mt-2">
+          <label>Check the cheap feeds every</label>
+          <input type="number" min={5} max={120} step={5} className="input--narrow"
+            value={draft.fastEventRefreshMinutes ?? 15}
+            onChange={(e) => set({ fastEventRefreshMinutes: Math.max(5, Number(e.target.value) || 15) })} />
+          <span className="hint hint--flush">minutes</span>
+        </div>
+        <p className="hint" style={{ margin: '4px 0 0' }}>
+          AllEvents and Midnightspec are re-read on this faster beat for new listings. Everything else waits for the full
+          refresh above.
+        </p>
       </section>
       <SaveBar save={save} dirty={s.dirty || appDirty} saved={s.saved && !appDirty} busy={s.busy} error={appError || s.error} canRefresh={draft.lat != null} />
     </>

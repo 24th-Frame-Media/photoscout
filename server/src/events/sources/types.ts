@@ -147,6 +147,11 @@ export interface Settings {
   llmIntervalMinutes: number;
   /** How stale the event list may get before the hourly tick refreshes it. */
   eventRefreshIntervalMinutes: number;
+  /**
+   * How often the cheap AllEvents/Midnightspec watch re-reads its two feeds,
+   * in minutes. The full refresh stays on the interval above regardless.
+   */
+  fastEventRefreshMinutes: number;
   /** Events per pass. A backlog drains over several runs rather than one long one. */
   llmMaxPerRun: number;
   /** Active ONNX front-door bundle directory name; '' auto-picks the latest valid bundle. */
@@ -371,6 +376,7 @@ export const DEFAULT_SETTINGS: Settings = {
   llmJobs: ['vet', 'describe', 'rename', 'classify', 'extract', 'score'],
   llmIntervalMinutes: 60,
   eventRefreshIntervalMinutes: 360,
+  fastEventRefreshMinutes: 15,
   llmMaxPerRun: 40,
   onnxModel: '',
   onnxUncertainLow: 0.30,

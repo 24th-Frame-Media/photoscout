@@ -27,6 +27,8 @@ export interface CommonsPhoto {
   lat: number;
   lng: number;
   pageUrl?: string;
+  /** Scaled thumbnail URL (`iiurlwidth`), usable as a spot cover image. */
+  thumbUrl?: string;
   categories?: string[];
 }
 
@@ -224,10 +226,18 @@ export function clusterCommonsPhotos(photos: CommonsPhoto[], options: ClusterOpt
     const fallback = areaFallbackName(cluster.lat, cluster.lng, options.areaName);
     const name = representativeName(names) || fallback;
     const categories = topCategories(cluster.photos);
+    // A geotagged photo with a scaled thumbnail doubles as the spot's cover
+    // image, so a promoted spot has a visual even when nobody uploaded one.
+    const coverPhoto = cluster.photos.find((p) => p.thumbUrl);
     const tags: Record<string, unknown> = {
       photos: cluster.photos.length,
       sourceUrl: first.pageUrl || commonsFileUrl(first.title),
     };
+    if (coverPhoto?.thumbUrl) {
+      tags.image = coverPhoto.thumbUrl;
+      tags.imageTitle = cleanCommonsTitle(coverPhoto.title);
+      tags.imagePageUrl = coverPhoto.pageUrl || commonsFileUrl(coverPhoto.title);
+    }
     if (categories.length) tags.categories = categories;
     rows.push({
       ref: commonsCandidateRef(cluster.lat, cluster.lng),
@@ -358,6 +368,7 @@ export async function fetchCommonsPhotosNear(
       lat: result.lat,
       lng: result.lng,
       pageUrl: page?.imageinfo?.[0]?.descriptionurl ?? commonsFileUrl(result.title),
+      thumbUrl: page?.imageinfo?.[0]?.thumburl,
       categories: (page?.categories ?? []).map((c) => c.title),
     };
   });

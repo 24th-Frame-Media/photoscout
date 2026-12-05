@@ -56,6 +56,22 @@ function candidateRowFromDb(r: CandidateDbRow): CandidateRow {
   };
 }
 
+/** Accept only an http(s) cover image; `undefined`/`null`/blank clears it. */
+function parseCoverImageUrl(value: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (typeof value !== 'string') return { ok: false };
+  const raw = value.trim();
+  if (!raw) return { ok: true, value: null };
+  if (raw.length > 2048) return { ok: false };
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false };
+    return { ok: true, value: url.toString() };
+  } catch {
+    return { ok: false };
+  }
+}
+
 /** Merge candidate rows into one group and create a single spot from it. */
 function createSpotFromCandidates(db: Db, userId: string, rows: CandidateDbRow[]): SpotRow {
   const group = groupCandidates(rows.map(candidateRowFromDb))[0];
@@ -65,12 +81,15 @@ function createSpotFromCandidates(db: Db, userId: string, rows: CandidateDbRow[]
     tags: JSON.stringify(group.tags),
     ai_enrichment: aiEnrichment,
   });
+  // A Commons cluster carries a thumbnail; keep it as the spot's cover fallback.
+  const promotedCover = parseCoverImageUrl(group.tags.image ?? group.tags.imageUrl);
+  const coverImageUrl = promotedCover.ok ? promotedCover.value : null;
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   db.handle
     .prepare(
-      `INSERT INTO spots (id, place_id, owner_id, name, notes, lat, lng, tags, facing_deg, fov_deg, good_times, visibility, source, source_ref, ai_enrichment, created_at, updated_at)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'private', ?, ?, ?, ?, ?)`
+      `INSERT INTO spots (id, place_id, owner_id, name, notes, lat, lng, tags, facing_deg, fov_deg, good_times, visibility, source, source_ref, ai_enrichment, cover_image_url, created_at, updated_at)
+       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'private', ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
@@ -84,6 +103,7 @@ function createSpotFromCandidates(db: Db, userId: string, rows: CandidateDbRow[]
       group.source,
       group.ref,
       aiEnrichment,
+      coverImageUrl,
       now,
       now,
     );
@@ -200,17 +220,19 @@ export function spotsRouter(db: Db, uploadLimit: express.RequestHandler): expres
       if (err instanceof GoodTimesError) return res.status(400).json({ error: err.message });
       throw err;
     }
+    const cover = parseCoverImageUrl(b.coverImageUrl);
+    if (!cover.ok) return res.status(400).json({ error: 'coverImageUrl must be an http(s) URL' });
     const visibility = isVisibility(b.visibility) ? b.visibility : 'private';
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     db.handle
       .prepare(
-        `INSERT INTO spots (id, place_id, owner_id, name, notes, lat, lng, tags, facing_deg, fov_deg, good_times, visibility, source, source_ref, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', '', ?, ?)`
+        `INSERT INTO spots (id, place_id, owner_id, name, notes, lat, lng, tags, facing_deg, fov_deg, good_times, visibility, source, source_ref, cover_image_url, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', '', ?, ?, ?)`
       )
       .run(id, b.placeId ? String(b.placeId) : null, req.user!.id, b.name.trim(), String(b.notes ?? ''), b.lat, b.lng,
         JSON.stringify(Array.isArray(b.tags) ? b.tags : []), typeof b.facingDeg === 'number' ? b.facingDeg : null,
-        typeof b.fovDeg === 'number' ? b.fovDeg : null, JSON.stringify(goodTimes), visibility, now, now);
+        typeof b.fovDeg === 'number' ? b.fovDeg : null, JSON.stringify(goodTimes), visibility, cover.value, now, now);
     res.status(201).json(spotJson(db.handle.prepare(`SELECT spots.*, ${SPOT_COVER_COLS} FROM spots WHERE id = ?`).get(id) as unknown as SpotRow));
   });
 
@@ -234,6 +256,8 @@ export function spotsRouter(db: Db, uploadLimit: express.RequestHandler): expres
         throw err;
       }
     }
+    const cover = b.coverImageUrl === undefined ? { ok: true as const, value: row.cover_image_url ?? null } : parseCoverImageUrl(b.coverImageUrl);
+    if (!cover.ok) return res.status(400).json({ error: 'coverImageUrl must be an http(s) URL' });
     const next = {
       place_id: b.placeId !== undefined ? (b.placeId ? String(b.placeId) : null) : row.place_id,
       name: typeof b.name === 'string' ? b.name.trim() : row.name,
@@ -244,11 +268,12 @@ export function spotsRouter(db: Db, uploadLimit: express.RequestHandler): expres
       facing_deg: b.facingDeg !== undefined ? (typeof b.facingDeg === 'number' ? b.facingDeg : null) : row.facing_deg,
       fov_deg: b.fovDeg !== undefined ? (typeof b.fovDeg === 'number' ? b.fovDeg : null) : row.fov_deg,
       visibility: isVisibility(b.visibility) ? b.visibility : row.visibility,
+      cover_image_url: cover.value,
     };
     db.handle
-      .prepare('UPDATE spots SET place_id=?, name=?, notes=?, lat=?, lng=?, tags=?, facing_deg=?, fov_deg=?, good_times=?, visibility=?, updated_at=? WHERE id=?')
+      .prepare('UPDATE spots SET place_id=?, name=?, notes=?, lat=?, lng=?, tags=?, facing_deg=?, fov_deg=?, good_times=?, visibility=?, cover_image_url=?, updated_at=? WHERE id=?')
       .run(next.place_id, next.name, next.notes, next.lat, next.lng, next.tags, next.facing_deg, next.fov_deg,
-        JSON.stringify(goodTimes), next.visibility, new Date().toISOString(), row.id);
+        JSON.stringify(goodTimes), next.visibility, next.cover_image_url, new Date().toISOString(), row.id);
     res.json(spotJson(db.handle.prepare(`SELECT spots.*, ${SPOT_COVER_COLS} FROM spots WHERE id = ?`).get(row.id) as unknown as SpotRow));
   });
 

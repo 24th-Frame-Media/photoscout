@@ -689,6 +689,9 @@ export default function MapPage({ user }: { user: User | null }) {
   const selectedPlace = selected?.type === 'place' ? places.find((p) => p.id === selected.id) : undefined;
   const selectedCandidate = selected?.type === 'candidate' ? candidates.find((c) => c.id === selected.id) : undefined;
   const candidateChips = selectedCandidate ? candidateChipLabels(selectedCandidate) : null;
+  const candidateCover = selectedCandidate
+    ? (selectedCandidate.tags?.image || selectedCandidate.tags?.imageUrl || null)
+    : null;
   const selectedRoute = selected?.type === 'route' ? routes.find((r) => r.id === selected.id) : undefined;
   const routeDraft = editing?.type === 'route' ? editing.draft : null;
   const routeDraftRef = useRef<RouteDraft | null>(null);
@@ -1635,6 +1638,17 @@ export default function MapPage({ user }: { user: User | null }) {
           {!editing && selectedCandidate && (
             <>
               <h2>{selectedCandidate.name || 'Unnamed candidate'}</h2>
+              {candidateCover && (
+                <a
+                  className="panel__candidate-cover"
+                  href={selectedCandidate.tags.imagePageUrl || selectedCandidate.tags.sourceUrl || candidateCover}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Reference photo on Wikimedia Commons"
+                >
+                  <img src={candidateCover} alt={selectedCandidate.name || 'Commons reference photo'} loading="lazy" referrerPolicy="no-referrer" />
+                </a>
+              )}
               <p className="hint">
                 {(() => {
                   const sources = (selectedCandidate.sources?.length ? selectedCandidate.sources : [selectedCandidate.source])

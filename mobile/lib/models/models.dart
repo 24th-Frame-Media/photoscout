@@ -127,6 +127,7 @@ class Spot {
   final String visibility;
   final int photoCount;
   final String? coverThumbUrl;
+  final String? coverImageUrl;
   final LocationEnrichment? aiEnrichment;
 
   const Spot({
@@ -146,6 +147,7 @@ class Spot {
     required this.visibility,
     this.photoCount = 0,
     this.coverThumbUrl,
+    this.coverImageUrl,
     this.aiEnrichment,
   });
 
@@ -173,6 +175,7 @@ class Spot {
       visibility: (json['visibility'] ?? 'private').toString(),
       photoCount: (json['photoCount'] as num?)?.round() ?? 0,
       coverThumbUrl: json['coverThumbUrl']?.toString(),
+      coverImageUrl: json['coverImageUrl']?.toString(),
       aiEnrichment: json['aiEnrichment'] is Map<String, dynamic>
           ? LocationEnrichment.fromJson(
               json['aiEnrichment'] as Map<String, dynamic>)
@@ -276,6 +279,43 @@ class SpotPhoto {
         caption: (json['caption'] ?? '').toString(),
         focalLength: (json['focalLength'] as num?)?.toDouble(),
         dateTimeOriginal: json['dateTimeOriginal']?.toString(),
+      );
+}
+
+/// A geotagged Wikimedia Commons photo shown as reference for a spot.
+class CommonsImage {
+  final String title;
+  final String pageUrl;
+  final String? thumbUrl;
+  final double lat;
+  final double lng;
+  final double? focal35;
+  final double? focalRaw;
+  final String? takenAt;
+  final String? model;
+
+  const CommonsImage({
+    required this.title,
+    required this.pageUrl,
+    this.thumbUrl,
+    required this.lat,
+    required this.lng,
+    this.focal35,
+    this.focalRaw,
+    this.takenAt,
+    this.model,
+  });
+
+  factory CommonsImage.fromJson(Map<String, dynamic> json) => CommonsImage(
+        title: (json['title'] ?? '').toString(),
+        pageUrl: (json['pageUrl'] ?? '').toString(),
+        thumbUrl: json['thumbUrl']?.toString(),
+        lat: (json['lat'] as num?)?.toDouble() ?? 0,
+        lng: (json['lng'] as num?)?.toDouble() ?? 0,
+        focal35: (json['focal35'] as num?)?.toDouble(),
+        focalRaw: (json['focalRaw'] as num?)?.toDouble(),
+        takenAt: json['takenAt']?.toString(),
+        model: json['model']?.toString(),
       );
 }
 

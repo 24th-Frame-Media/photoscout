@@ -4,7 +4,7 @@
  * read the same rules.
  */
 import type { EventItem, Shoot } from './api.js';
-import { categoryColour, dayKey } from './events.js';
+import { categoryColour, compareEventStart, dayKey } from './events.js';
 
 /** What a calendar row is, in the order the colours outrank each other. */
 export type EventStatus = 'going' | 'shortlisted' | 'interested' | 'normal';
@@ -110,17 +110,13 @@ export function mergeCalendar(events: EventItem[], shoots: Shoot[]): CalendarIte
   return items;
 }
 
-const timeOf = (value: string): number => {
-  const t = Date.parse(value);
-  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
-};
-
-/** All-day rows first, then by start; a stable sort keeps ties in the order they came in. */
+/**
+ * Rows in the shared start order: all-day rows lead their own day (they start
+ * at local midnight), then the earlier start, then the same tie-breaks the
+ * Events list uses; an unreadable start goes last.
+ */
 export function sortCalendar(items: CalendarItem[]): CalendarItem[] {
-  return [...items].sort((a, b) => {
-    if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
-    return timeOf(a.startTime) - timeOf(b.startTime) || a.title.localeCompare(b.title);
-  });
+  return [...items].sort(compareEventStart);
 }
 
 /** Rows by the day they start, each day in calendar order. */
@@ -155,9 +151,5 @@ export function monthPriority(item: Pick<CalendarItem, 'status'>): number {
  * The agenda and the selected-day list stay chronological.
  */
 export function monthSort(items: CalendarItem[]): CalendarItem[] {
-  return [...items].sort((a, b) =>
-    monthPriority(a) - monthPriority(b)
-    || (a.allDay === b.allDay ? 0 : a.allDay ? -1 : 1)
-    || timeOf(a.startTime) - timeOf(b.startTime)
-    || a.title.localeCompare(b.title));
+  return [...items].sort((a, b) => monthPriority(a) - monthPriority(b) || compareEventStart(a, b));
 }

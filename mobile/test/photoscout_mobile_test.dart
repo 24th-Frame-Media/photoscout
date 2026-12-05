@@ -86,6 +86,64 @@ void main() {
       expect(store.refreshToken, 'rt-2');
     });
 
+    test('parses a remote spot cover and fetches Commons reference images',
+        () async {
+      final store = AuthStore(backend: MemoryKeyValueBackend());
+      await store.load();
+      await store.setServerUrl('https://scout.example.com');
+
+      final mock = MockClient((req) async {
+        if (req.url.path == '/api/spots') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 's1',
+                'ownerId': 'u-1',
+                'name': 'Wentworth Falls',
+                'notes': '',
+                'lat': -33.7,
+                'lng': 150.3,
+                'tags': <String>[],
+                'visibility': 'public',
+                'coverThumbUrl': null,
+                'coverImageUrl':
+                    'https://upload.wikimedia.org/wikipedia/commons/thumb/x/Falls.jpg',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path == '/api/spots/s1/commons') {
+          return http.Response(
+            jsonEncode({
+              'images': [
+                {
+                  'title': 'File:Falls.jpg',
+                  'pageUrl': 'https://commons.wikimedia.org/wiki/File:Falls.jpg',
+                  'thumbUrl':
+                      'https://upload.wikimedia.org/wikipedia/commons/thumb/x/Falls.jpg',
+                  'lat': -33.7,
+                  'lng': 150.3,
+                },
+              ],
+              'stats': null,
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final api = PhotoScoutApiClient(auth: store, httpClient: mock);
+      final spots = await api.spots();
+      expect(spots.single.coverImageUrl, isNotNull);
+      expect(spots.single.coverThumbUrl, isNull);
+
+      final commons = await api.spotCommons('s1');
+      expect(commons, hasLength(1));
+      expect(commons.single.thumbUrl, isNotNull);
+    });
+
     test('verifies OTP, enriches locations, and updates event RSVPs', () async {
       final store = AuthStore(backend: MemoryKeyValueBackend());
       await store.load();

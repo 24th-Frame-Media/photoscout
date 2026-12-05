@@ -267,8 +267,9 @@ export function applyFilters(events: EventItem[], f: Filters, now = new Date(), 
     return true;
   });
 
-  // Array.sort is stable, so ties keep the order they came in (start order).
-  if (f.sort === 'photo') return out.sort((a, b) => b.photoScore - a.photoScore || a.startTime.localeCompare(b.startTime));
+  // Date order is the same everywhere: see compareEventStart. Array.sort is
+  // stable, so events that tie on every date rule keep their input order.
+  if (f.sort === 'photo') return out.sort((a, b) => b.photoScore - a.photoScore || compareEventStart(a, b));
   if (f.sort === 'distance' && geo) {
     const dist = (ev: EventItem) => (hasCoords(ev) ? haversineKm(geo.home.lat, geo.home.lng, ev.lat, ev.lng) : Number.POSITIVE_INFINITY);
     return out.sort((a, b) => dist(a) - dist(b));
@@ -279,7 +280,7 @@ export function applyFilters(events: EventItem[], f: Filters, now = new Date(), 
       const pa = placeLabel(a);
       const pb = placeLabel(b);
       if (!pa !== !pb) return pa ? -1 : 1;
-      return pa.localeCompare(pb, undefined, { sensitivity: 'base' }) || a.startTime.localeCompare(b.startTime);
+      return pa.localeCompare(pb, undefined, { sensitivity: 'base' }) || compareEventStart(a, b);
     });
   }
   if (f.sort === 'category') {
@@ -287,10 +288,10 @@ export function applyFilters(events: EventItem[], f: Filters, now = new Date(), 
     return out.sort((a, b) =>
       a.category.localeCompare(b.category, undefined, { sensitivity: 'base' })
       || (a.subcategory ?? '').localeCompare(b.subcategory ?? '', undefined, { sensitivity: 'base' })
-      || a.startTime.localeCompare(b.startTime)
+      || compareEventStart(a, b)
     );
   }
-  return out;
+  return out.sort(compareEventStart);
 }
 
 /** One card on the Events page: an event, and every date of its series shown. */
@@ -343,13 +344,78 @@ export function communityToItem(c: CommunityEvent): EventItem {
 
 export const COMMUNITY_CATEGORY = 'Community';
 
-/** Scraped and community events as one list in start order; ties keep the scraped one first. */
+/**
+ * The fields the event order needs. `EventItem` and the calendar's rows both
+ * fit: the calendar spells date-only as `allDay` and names a row by `id`.
+ */
+export interface SortableEvent {
+  startTime: string;
+  endTime?: string | null;
+  title?: string;
+  group?: string;
+  id?: string;
+  dateOnly?: boolean;
+  allDay?: boolean;
+}
+
+/**
+ * When an event starts, as epoch milliseconds, or `Infinity` when the date is
+ * missing or unreadable so it sinks to the end instead of poisoning the sort
+ * with NaN.
+ *
+ * Read as an instant, never as text: sources send offsets (`09:00+11:00` is
+ * 22:00Z the day before) and `Z`, so a string compare puts whole days out of
+ * order. The browser parses each offset against the viewer's local calendar.
+ */
+export function eventStartMs(ev: Pick<SortableEvent, 'startTime'>): number {
+  const t = typeof ev.startTime === 'string' ? Date.parse(ev.startTime) : NaN;
+  return Number.isFinite(t) ? t : Infinity;
+}
+
+/** An end for ordering: `Infinity` for a missing or unreadable one, so it sorts last within a tie. */
+function eventEndMs(ev: Pick<SortableEvent, 'endTime'>): number {
+  const t = typeof ev.endTime === 'string' && ev.endTime ? Date.parse(ev.endTime) : NaN;
+  return Number.isFinite(t) ? t : Infinity;
+}
+
+/**
+ * The one order the Events list, the calendar and the server-returned list
+ * agree on:
+ *
+ * 1. earlier start first, by instant (invalid or missing starts last);
+ * 2. at the same instant, an all-day/date-only event before a timed one,
+ *    since it stands for the whole of that day;
+ * 3. then the earlier end, with a missing end last among the tie;
+ * 4. then the title, case-insensitively, then the group (or calendar id), so
+ *    two events that share every date still have one order everywhere.
+ *
+ * The date-only rule makes local midnight deterministic: the day's own event
+ * leads its timed ones instead of landing after them by input order. The day
+ * a card is filed under still comes from the local `dayKey`, so a date-only
+ * event at local midnight groups with that day.
+ */
+export function compareEventStart(a: SortableEvent, b: SortableEvent): number {
+  const sa = eventStartMs(a);
+  const sb = eventStartMs(b);
+  if (sa !== sb) return sa < sb ? -1 : 1;
+  // `Infinity` is the undated bucket, not an instant: two undated events are
+  // separated by title, and only real instants get the all-day/end rules.
+  if (sa !== Infinity) {
+    const allDayA = a.dateOnly === true || a.allDay === true;
+    const allDayB = b.dateOnly === true || b.allDay === true;
+    if (allDayA !== allDayB) return allDayA ? -1 : 1;
+    const ea = eventEndMs(a);
+    const eb = eventEndMs(b);
+    if (ea !== eb) return ea < eb ? -1 : 1;
+  }
+  const byTitle = (a.title ?? '').localeCompare(b.title ?? '', undefined, { sensitivity: 'base' });
+  if (byTitle) return byTitle;
+  return (a.group ?? a.id ?? '').localeCompare(b.group ?? b.id ?? '');
+}
+
+/** Scraped and community events as one list in the shared start order; see compareEventStart. */
 export function mergeEvents(scraped: EventItem[], community: CommunityEvent[]): EventItem[] {
-  const all = [...scraped, ...community.map(communityToItem)];
-  return all
-    .map((ev, i) => ({ ev, i, t: Date.parse(ev.startTime) }))
-    .sort((a, b) => (Number.isNaN(a.t) ? Infinity : a.t) - (Number.isNaN(b.t) ? Infinity : b.t) || a.i - b.i)
-    .map((x) => x.ev);
+  return [...scraped, ...community.map(communityToItem)].sort(compareEventStart);
 }
 
 export function categoriesOf(events: EventItem[]): string[] {
@@ -361,7 +427,7 @@ export function categoriesOf(events: EventItem[]): string[] {
 export const dayKey = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-/** Events by the day they start, each day in time order. */
+/** Events by the day they start, each day in the shared start order. */
 export function groupByDay(events: EventItem[]): Map<string, EventItem[]> {
   const map = new Map<string, EventItem[]>();
   for (const ev of events) {
@@ -370,7 +436,7 @@ export function groupByDay(events: EventItem[]): Map<string, EventItem[]> {
     if (list) list.push(ev);
     else map.set(key, [ev]);
   }
-  for (const list of map.values()) list.sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+  for (const list of map.values()) list.sort(compareEventStart);
   return map;
 }
 

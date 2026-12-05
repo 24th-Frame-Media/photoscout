@@ -37,7 +37,7 @@ export interface SpotRow {
   id: string; place_id: string | null; owner_id: string; name: string; notes: string; lat: number; lng: number;
   tags: string; facing_deg: number | null; fov_deg: number | null; good_times: string;
   visibility: Visibility; source: string; source_ref: string; created_at: string; updated_at: string;
-  ai_enrichment?: string | null; photo_count?: number; cover_id?: string | null;
+  ai_enrichment?: string | null; cover_image_url?: string | null; photo_count?: number; cover_id?: string | null;
 }
 
 export function spotJson(r: SpotRow) {
@@ -46,6 +46,7 @@ export function spotJson(r: SpotRow) {
     id: r.id, placeId: r.place_id, ownerId: r.owner_id, name: r.name, notes: r.notes, lat: r.lat, lng: r.lng,
     tags: JSON.parse(r.tags), facingDeg: r.facing_deg, fovDeg: r.fov_deg, goodTimes: JSON.parse(r.good_times),
     visibility: r.visibility, source: r.source, sourceRef: r.source_ref, createdAt: r.created_at, updatedAt: r.updated_at,
+    coverImageUrl: r.cover_image_url ?? null,
     ...(aiEnrichment ? { aiEnrichment } : {}),
     ...coverFields(r),
   };

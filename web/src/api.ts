@@ -119,6 +119,8 @@ export interface Spot {
   /** From the server's spot payload: how many photos, and the cover photo's thumbnail (null when none). */
   photoCount?: number;
   coverThumbUrl?: string | null;
+  /** Remote cover fallback (Wikimedia Commons) when no photo is uploaded. */
+  coverImageUrl?: string | null;
 }
 
 export interface Photo {

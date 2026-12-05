@@ -156,6 +156,12 @@ function mergedTags(members: CandidateRow[]): Record<string, unknown> {
       if (!(key in tags)) tags[key] = value;
     }
   }
+  // Cover images can sit on any member; keep the first non-empty one (leader first).
+  for (const key of ['image', 'imageUrl'] as const) {
+    const value = members.map((m) => tagString(m.tags?.[key])).find((v): v is string => !!v);
+    if (value) tags[key] = value;
+    else if (key in tags && !tagString(tags[key])) delete tags[key];
+  }
   // Commons clusters store a numeric photo count; keep it numeric and take the max.
   const photoCounts = members
     .map((m) => m.tags?.photos)

@@ -220,6 +220,7 @@ CREATE TABLE IF NOT EXISTS spots (
   visibility TEXT NOT NULL DEFAULT 'private',
   source TEXT NOT NULL DEFAULT 'manual',
   source_ref TEXT NOT NULL DEFAULT '',
+  cover_image_url TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -423,6 +424,8 @@ export function createDb(filePath: string = path.join(dataDir, 'photoscout.db'))
   addColumnIfMissing(handle, 'community_events', 'cruise', 'cruise TEXT');
   addColumnIfMissing(handle, 'candidates', 'ai_enrichment', 'ai_enrichment TEXT');
   addColumnIfMissing(handle, 'spots', 'ai_enrichment', 'ai_enrichment TEXT');
+  // Remote cover fallback (Wikimedia Commons), used when a spot has no uploaded photo.
+  addColumnIfMissing(handle, 'spots', 'cover_image_url', 'cover_image_url TEXT');
   addColumnIfMissing(handle, 'sightings', 'loaded', 'loaded INTEGER');
   addColumnIfMissing(handle, 'photos', 'focal_length', 'focal_length REAL');
   addColumnIfMissing(handle, 'photos', 'date_time_original', 'date_time_original TEXT');

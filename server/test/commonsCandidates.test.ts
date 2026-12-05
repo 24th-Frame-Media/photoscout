@@ -4,14 +4,15 @@ import {
   cleanCommonsTitle,
   clusterCommonsPhotos,
   commonsCandidateRef,
+  fetchCommonsPhotosNear,
   parseCommonsGeosearch,
   representativeName,
   type CommonsPhoto,
 } from '../src/sources/commonsCandidates.js';
 import { haversine } from '../src/geo.js';
 
-function photo(title: string, lat: number, lng: number, pageUrl?: string): CommonsPhoto {
-  return { title, lat, lng, pageUrl };
+function photo(title: string, lat: number, lng: number, pageUrl?: string, thumbUrl?: string): CommonsPhoto {
+  return { title, lat, lng, pageUrl, thumbUrl };
 }
 
 test('parseCommonsGeosearch: reads a geosearch fixture and drops malformed rows', () => {
@@ -108,4 +109,43 @@ test('clusterCommonsPhotos: caps cluster count and keeps the biggest first', () 
   }
   const clusters = clusterCommonsPhotos(photos, { maxClusters: 40 });
   assert.equal(clusters.length, 40);
+});
+
+test('clusterCommonsPhotos: carries the first thumbnail as the cover image', () => {
+  const thumb = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Sydney.jpg/400px-Sydney.jpg';
+  const page = 'https://commons.wikimedia.org/wiki/File:Sydney_Opera_House_from_ferry.jpg';
+  const clusters = clusterCommonsPhotos([
+    photo('File:Sydney Opera House at night.jpg', -33.8568, 151.2153),
+    photo('File:Sydney Opera House from ferry.jpg', -33.8566, 151.2155, page, thumb),
+    photo('File:Sydney Opera House.jpg', -33.857, 151.2151),
+  ]);
+
+  assert.equal(clusters.length, 1);
+  assert.equal(clusters[0].tags.image, thumb);
+  assert.equal(clusters[0].tags.imageTitle, 'Sydney Opera House from ferry');
+  assert.equal(clusters[0].tags.imagePageUrl, page);
+  // The photo count and source URL remain the cluster-level values.
+  assert.equal(clusters[0].tags.photos, 3);
+  assert.ok(typeof clusters[0].tags.sourceUrl === 'string');
+});
+
+test('fetchCommonsPhotosNear: copies imageinfo thumburl onto the photo', async () => {
+  const thumb = 'https://upload.wikimedia.org/wikipedia/commons/thumb/b/bb/Beach.jpg/400px-Beach.jpg';
+  const page = 'https://commons.wikimedia.org/wiki/File:Beach.jpg';
+  const calls: string[] = [];
+  const fakeFetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    calls.push(url.searchParams.get('list') ?? url.searchParams.get('prop') ?? '');
+    const body = url.searchParams.get('list') === 'geosearch'
+      ? { query: { geosearch: [{ title: 'File:Beach.jpg', lat: -33.9, lon: 151.2 }] } }
+      : { query: { pages: [{ title: 'File:Beach.jpg', imageinfo: [{ descriptionurl: page, thumburl: thumb }], categories: [{ title: 'Category:Beaches' }] }] } };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+
+  const photos = await fetchCommonsPhotosNear(-33.9, 151.2, 500, fakeFetch);
+  assert.equal(photos.length, 1);
+  assert.equal(photos[0].thumbUrl, thumb);
+  assert.equal(photos[0].pageUrl, page);
+  assert.deepEqual(photos[0].categories, ['Category:Beaches']);
+  assert.deepEqual(calls, ['geosearch', 'imageinfo|categories']);
 });

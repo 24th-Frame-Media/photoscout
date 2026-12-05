@@ -34,8 +34,36 @@ export const ADAPTERS: EventSourceAdapter[] = [
   allevents, ticketmaster, seatgeek, eventbrite, facebook, websearch, icalSource, midnightspec, crawlerSource,
 ];
 
+/**
+ * The sources cheap enough to re-read between full refreshes.
+ *
+ * Both are plain cached feeds — one page per area, or one per state — so a
+ * pass over just these costs a handful of requests rather than a browser
+ * launch and a search-engine budget. Every other source stays on the hourly
+ * (or slower) full refresh, which is what keeps the fast watch affordable.
+ */
+export const FAST_EVENT_SOURCES = ['allevents', 'midnightspec'] as const;
+
 export function allAdapters(): EventSourceAdapter[] {
   return [...ADAPTERS, ...listPluginEventSources()];
+}
+
+/** The adapters one pass runs: every one of them, or only those named. */
+export function selectAdapters(only?: readonly string[]): EventSourceAdapter[] {
+  const all = allAdapters();
+  if (!only) return all;
+  const wanted = new Set(only);
+  return all.filter((a) => wanted.has(a.name));
+}
+
+/** What a refresh should cover. Omitted entirely means the usual full pass. */
+export interface RefreshOptions {
+  /**
+   * Restrict this pass to these adapter names. Rows from every other source
+   * are left alone: the upsert is source-scoped, and nothing here clears a
+   * source that did not run.
+   */
+  only?: readonly string[];
 }
 
 let refreshing = false;
@@ -207,12 +235,14 @@ export async function eventLocations(settings: {
   return locations;
 }
 
-export async function refreshAll(): Promise<SourceStatus[]> {
+export async function refreshAll(options: RefreshOptions = {}): Promise<SourceStatus[]> {
   if (isRefreshing()) throw new Error('A refresh is already running');
   if (refreshing) console.warn('Previous refresh never finished; starting a new one');
   refreshing = true;
   refreshStartedAt = Date.now();
   const run = ++refreshRun;
+  const fast = options.only != null;
+  const adapters = selectAdapters(options.only);
   try {
     const settings = getSettings();
     if (settings.lat == null || settings.lng == null) {
@@ -227,10 +257,15 @@ export async function refreshAll(): Promise<SourceStatus[]> {
     progress.found = 0;
     progress.active = {};
     const where = locations.map((l) => l.city).filter(Boolean).join(', ');
-    note(`Looking in ${where || 'the configured area'}`);
+    if (fast) {
+      const names = adapters.map((a) => a.label).join(', ') || 'no known sources';
+      note(`Fast pass: checking ${names} in ${where || 'the configured area'}`);
+    } else {
+      note(`Looking in ${where || 'the configured area'}`);
+    }
 
     await Promise.allSettled(
-      allAdapters().map(async (adapter) => {
+      adapters.map(async (adapter) => {
         if (settings.enabledSources[adapter.name] === false) {
           setStatus(adapter.name, 'disabled', 'Disabled in Settings', null);
           return;
@@ -332,7 +367,7 @@ export async function refreshAll(): Promise<SourceStatus[]> {
     forgetPinsFromBareCityVenue();
     retryRowsGivenUpOnWithoutAnchors();
     note('Placing venues on the map');
-    const placed = await geocodeMissing(locations);
+    const placed = await geocodeMissing(locations, fast ? FAST_GEOCODE_BUDGET : GEOCODE_BUDGET);
     if (placed > 0) note(`Placed ${placed} venue${placed === 1 ? '' : 's'}`);
 
     note('Matching duplicate listings');
@@ -346,12 +381,18 @@ export async function refreshAll(): Promise<SourceStatus[]> {
     } catch (err) {
       console.warn(`[refresh] ONNX pass skipped: ${(err as Error).message}`);
     }
-    setKv('lastRefresh', now);
+    // Only a full pass moves the "last refresh" marker the Events page shows.
+    // A fast pass is visible in the task log, and should not make a two-source
+    // check look like everything was fetched.
+    if (!fast) setKv('lastRefresh', now);
     // Which of the crawler's finds survived all that, so it reads the pages
-    // that produce good events more often. Never throws.
-    const verdicts = await sendCrawlerVerdicts(settings);
-    if (verdicts) note(verdicts);
-    note(`Done — ${progress.found} event${progress.found === 1 ? '' : 's'} kept`);
+    // that produce good events more often. Never throws. Only meaningful after
+    // a pass that actually asked the crawler.
+    if (!fast) {
+      const verdicts = await sendCrawlerVerdicts(settings);
+      if (verdicts) note(verdicts);
+    }
+    note(`${fast ? 'Fast pass done' : 'Done'} — ${progress.found} event${progress.found === 1 ? '' : 's'} kept`);
     return getStatuses();
   } finally {
     // Only if nothing has started since: an abandoned run that finally comes
@@ -528,8 +569,10 @@ function forgetPinsInWrongRegion(locations: Location[]): void {
   setKv(flag, new Date().toISOString());
 }
 
-/** Lookups per refresh. */
+/** Lookups per full refresh. */
 const GEOCODE_BUDGET = 120;
+/** Lookups per fast pass: enough to place what just arrived, not to drain a backlog. */
+const FAST_GEOCODE_BUDGET = 20;
 
 /**
  * Put coordinates on events that arrived without any.
@@ -542,7 +585,7 @@ const GEOCODE_BUDGET = 120;
  * locate.ts for why that matters more than anything else here. Lookups are
  * cached, so a town costs one request ever however many listings name it.
  */
-async function geocodeMissing(locations: Location[]): Promise<number> {
+async function geocodeMissing(locations: Location[], budget = GEOCODE_BUDGET): Promise<number> {
   if (locations.length === 0) return 0;
   const countries = countriesOfAreas(locations.map((l) => ({ name: l.city, lat: l.lat, lng: l.lng })));
   const rows = db
@@ -562,7 +605,7 @@ async function geocodeMissing(locations: Location[]): Promise<number> {
   // The budget is for requests to Nominatim. A query already looked up costs
   // nothing, so a backlog of known towns and venues is never what holds this up.
   let placed = 0;
-  const spend = { asked: 0, budget: GEOCODE_BUDGET };
+  const spend = { asked: 0, budget };
   for (const row of rows) {
     if (await placeRow(row, locations, spend, countries)) placed++;
   }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type LightSummary, type Place, type Spot, type SpotLightSummary, type SpotShootPlan, type User } from '../api.js';
+import { api, type CommonsResponse, type LightSummary, type Place, type Spot, type SpotLightSummary, type SpotShootPlan, type User } from '../api.js';
 import { alignments, goodNow, nextGoodWindow, PHASE_COLOR, PHASE_LABEL, phaseAt } from '../map/sun.js';
 import { hhmm, useMapTime, ymd } from '../time.js';
 import DayStrip from '../components/DayStrip.js';
@@ -46,6 +46,7 @@ export default function Spots({ user }: { user: User | null }) {
   const [openSpot, setOpenSpot] = useState<Spot | null>(null);
   const [spotLight, setSpotLight] = useState<SpotLightSummary | null>(null);
   const [spotPlan, setSpotPlan] = useState<SpotShootPlan | null>(null);
+  const [spotCommons, setSpotCommons] = useState<CommonsResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState('');
 
@@ -86,6 +87,7 @@ export default function Spots({ user }: { user: User | null }) {
     if (!openSpot) {
       setSpotLight(null);
       setSpotPlan(null);
+      setSpotCommons(null);
       setDetailError('');
       return;
     }
@@ -95,11 +97,14 @@ export default function Spots({ user }: { user: User | null }) {
     Promise.all([
       api.spotLight(openSpot.id, { at: time.toISOString(), date: dayStr, days: 7, alignments: 5 }),
       api.spotShootPlan(openSpot.id, { from: time.toISOString(), days: 7, limit: 8, weather: !!user }),
+      // Reference photos are decorative: a failure must not fail the whole modal.
+      api.spotCommons(openSpot.id).catch(() => null),
     ])
-      .then(([light, plan]) => {
+      .then(([light, plan, commons]) => {
         if (!alive) return;
         setSpotLight(light);
         setSpotPlan(plan);
+        setSpotCommons(commons);
       })
       .catch((err) => {
         if (alive) setDetailError((err as Error).message);
@@ -251,11 +256,12 @@ export default function Spots({ user }: { user: User | null }) {
           const place = s.placeId ? placeById.get(s.placeId) : undefined;
           const nextWin = !good ? nextGoodWindow(s, time, 7) : null;
           const nextAlign = s.facingDeg != null ? alignments(s, time, 180, 1)[0] : undefined;
+          const cover = s.coverThumbUrl || s.coverImageUrl;
           return (
             <article key={s.id} className="spotcard spots-card">
               <div className="spots-card__thumb" onClick={() => setOpenSpot(s)}>
-                {s.coverThumbUrl
-                  ? <img src={s.coverThumbUrl} alt={s.name} loading="lazy" />
+                {cover
+                  ? <img src={cover} alt={s.name} loading="lazy" referrerPolicy="no-referrer" />
                   : <span className="spots-card__noimg" aria-hidden="true"><UiIcon icon={MapPin} size={20} /></span>}
                 <span className="spots-card__phase" style={{ borderColor: PHASE_COLOR[phase] }}>
                   {PHASE_LABEL[phase]}
@@ -328,6 +334,19 @@ export default function Spots({ user }: { user: User | null }) {
               onApplied={reloadSpots}
               onEnriched={() => { void reloadSpots(); }}
             />
+            {spotCommons && spotCommons.images.some((c) => c.thumbUrl) && (
+              <div className="spotmodal__section">
+                <h4>Reference photos from Commons</h4>
+                {spotCommons.stats?.summary && <p className="hint">{spotCommons.stats.summary}</p>}
+                <div className="photos__grid">
+                  {spotCommons.images.filter((c) => c.thumbUrl).map((c) => (
+                    <a key={c.pageUrl} href={c.pageUrl} target="_blank" rel="noreferrer" title={c.title}>
+                      <img src={c.thumbUrl!} alt={c.title} loading="lazy" referrerPolicy="no-referrer" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
             <DayStrip lat={openSpot.lat} lng={openSpot.lng} time={time} />
             {detailLoading && <p className="hint">Loading lighting & shoot windows</p>}
             {detailError && <p className="status-line error">{detailError}</p>}

@@ -19,6 +19,7 @@ class SpotDetailScreen extends StatefulWidget {
 class _SpotDetailScreenState extends State<SpotDetailScreen> {
   late Spot _spot;
   List<SpotPhoto> _photos = const [];
+  List<CommonsImage> _commons = const [];
   SpotLightSummary? _light;
   SpotShootPlan? _plan;
   LocationEnrichment? _preview;
@@ -50,12 +51,15 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
         widget.api.spotPhotos(_spot.id),
         widget.api.spotLight(_spot.id),
         widget.api.spotShootPlan(_spot.id),
+        // Commons references are optional: never fail the detail load for them.
+        widget.api.spotCommons(_spot.id).catchError((_) => <CommonsImage>[]),
       ]);
       if (!mounted) return;
       setState(() {
         _photos = results[0] as List<SpotPhoto>;
         _light = results[1] as SpotLightSummary;
         _plan = results[2] as SpotShootPlan;
+        _commons = results[3] as List<CommonsImage>;
       });
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -88,6 +92,9 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final remoteCover = _spot.coverThumbUrl ?? _spot.coverImageUrl;
+    final commonsWithThumbs =
+        _commons.where((c) => c.thumbUrl != null).toList();
     return Scaffold(
       appBar: AppBar(title: Text(_spot.name)),
       body: RefreshIndicator(
@@ -95,6 +102,19 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (remoteCover != null && remoteCover.isNotEmpty) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.network(
+                  widget.api.resolveMediaUrl(remoteCover),
+                  height: 180,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Text(
               '${_spot.lat.toStringAsFixed(5)}, ${_spot.lng.toStringAsFixed(5)}'
               '${_spot.facingDeg != null ? ' · Facing ${_spot.facingDeg!.round()}°' : ''}',
@@ -146,6 +166,38 @@ class _SpotDetailScreenState extends State<SpotDetailScreen> {
                         width: 160,
                         height: 120,
                         fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Container(
+                          width: 160,
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          child: const Icon(Icons.broken_image_outlined),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+            if (commonsWithThumbs.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('Reference photos from Commons',
+                  style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 120,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: commonsWithThumbs.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final c = commonsWithThumbs[i];
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(
+                        widget.api.resolveMediaUrl(c.thumbUrl!),
+                        width: 160,
+                        height: 120,
+                        fit: BoxFit.cover,
+                        semanticLabel: c.title,
                         errorBuilder: (_, _, _) => Container(
                           width: 160,
                           color: theme.colorScheme.surfaceContainerHighest,

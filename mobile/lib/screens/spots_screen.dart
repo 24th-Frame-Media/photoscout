@@ -154,9 +154,22 @@ class _SpotsScreenState extends State<SpotsScreen> {
         itemBuilder: (_, i) {
           final s = spots[i];
           final ai = s.aiEnrichment;
+          final cover = s.coverThumbUrl ?? s.coverImageUrl;
           return Card(
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             child: ListTile(
+              leading: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: cover != null && cover.isNotEmpty
+                    ? Image.network(
+                        widget.api.resolveMediaUrl(cover),
+                        width: 76,
+                        height: 76,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const _SpotThumbPlaceholder(),
+                      )
+                    : const _SpotThumbPlaceholder(),
+              ),
               title: Text(s.name),
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -260,6 +273,20 @@ class _SpotsScreenState extends State<SpotsScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SpotThumbPlaceholder extends StatelessWidget {
+  const _SpotThumbPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 76,
+      height: 76,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: const Icon(Icons.photo_camera_outlined, size: 28),
     );
   }
 }

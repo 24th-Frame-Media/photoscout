@@ -128,6 +128,7 @@ export function buildOpenApiSpec(serverUrl = ''): JsonObj {
             goodTimes: { $ref: '#/components/schemas/GoodTimes' },
             visibility: { type: 'string', enum: ['private', 'unlisted', 'public'] },
             coverThumbUrl: { type: ['string', 'null'] },
+            coverImageUrl: { type: ['string', 'null'], description: 'Remote cover fallback (Wikimedia Commons) when the spot has no uploaded photo' },
             createdAt: { type: 'string', format: 'date-time' },
             updatedAt: { type: 'string', format: 'date-time' },
           },

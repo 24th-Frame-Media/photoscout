@@ -98,6 +98,7 @@ export interface Settings {
   llmJobs: string[];
   llmIntervalMinutes: number;
   eventRefreshIntervalMinutes?: number;
+  fastEventRefreshMinutes?: number;
   llmMaxPerRun: number;
   visionEnabled: boolean;
   visionModel: string;

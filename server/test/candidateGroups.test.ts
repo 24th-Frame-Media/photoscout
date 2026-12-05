@@ -121,3 +121,33 @@ test('tags, refs, sources, photos and enrichment are consolidated', () => {
   assert.equal(g.fetchedAt, '2026-02-01T00:00:00.000Z');
   assert.deepEqual(g.kinds, ['museum', 'photos']);
 });
+
+test('a Commons cover image survives grouping and the first non-empty one wins', () => {
+  const image = 'https://upload.wikimedia.org/wikipedia/commons/thumb/c/cc/Falls.jpg/400px-Falls.jpg';
+  const groups = groupCandidates([
+    row({
+      id: 'a', ref: 'node/1', name: 'Falls Lookout',
+      tags: { tourism: 'viewpoint', kind: 'viewpoint', image: '' },
+    }),
+    row({
+      id: 'b', ref: 'node/2', name: 'Falls Lookout', source: 'commons',
+      lat: BASE_LAT + metresLat(25),
+      tags: {
+        tourism: 'viewpoint', kind: 'viewpoint',
+        image,
+        imageTitle: 'Wentworth Falls',
+        imagePageUrl: 'https://commons.wikimedia.org/wiki/File:Wentworth_Falls.jpg',
+      },
+    }),
+    row({
+      id: 'c', ref: 'node/3', name: 'Falls Lookout', source: 'commons',
+      lat: BASE_LAT + metresLat(40),
+      tags: { image: 'https://example.test/second.jpg' },
+    }),
+  ]);
+
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].tags.image, image);
+  assert.equal(groups[0].tags.imageTitle, 'Wentworth Falls');
+  assert.equal(groups[0].tags.imagePageUrl, 'https://commons.wikimedia.org/wiki/File:Wentworth_Falls.jpg');
+});

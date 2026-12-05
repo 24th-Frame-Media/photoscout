@@ -214,6 +214,30 @@ export function getMergedEvents(opts: { archived?: boolean } = {}): MergedEvent[
   return data;
 }
 
+/**
+ * The order events are served in: by start, soonest first, or latest first for
+ * the archive. Stored times are ISO with offsets from their source, so this
+ * compares instants, never text: `09:00+11:00` is 22:00Z the day before and
+ * `T08:00Z` is later, while a string compare says the opposite. An unreadable
+ * start sorts last either way; ties keep the order the rows arrived in (the
+ * query's start order), since Array.sort is stable.
+ */
+export function compareStartTime(
+  a: Pick<MergedEvent, 'startTime'>,
+  b: Pick<MergedEvent, 'startTime'>,
+  newestFirst = false
+): number {
+  const sa = Date.parse(a.startTime);
+  const sb = Date.parse(b.startTime);
+  const va = Number.isNaN(sa) ? Number.POSITIVE_INFINITY : sa;
+  const vb = Number.isNaN(sb) ? Number.POSITIVE_INFINITY : sb;
+  if (va === vb) return 0;
+  // Undated last, whichever direction the list runs.
+  if (va === Number.POSITIVE_INFINITY) return 1;
+  if (vb === Number.POSITIVE_INFINITY) return -1;
+  return newestFirst ? vb - va : va - vb;
+}
+
 function computeMergedEvents(archived: boolean): MergedEvent[] {
   const opts = { archived };
   const rows = db
@@ -443,9 +467,7 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
     );
   }
 
-  live.sort((a, b) =>
-    opts.archived ? b.startTime.localeCompare(a.startTime) : a.startTime.localeCompare(b.startTime)
-  );
+  live.sort((a, b) => compareStartTime(a, b, opts.archived));
   return live;
 }
 
