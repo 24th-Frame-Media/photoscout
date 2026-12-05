@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { EventItem, Shoot } from '../src/api.js';
 import {
-  calendarColour, CALENDAR_COLOURS, eventStatus, groupCalendarByDay, mergeCalendar, monthPriority, monthSort,
-  sortCalendar, statusLabel, type CalendarItem,
+  calendarColour, CALENDAR_COLOURS, eventStatus, groupCalendarByDay, matchesFilter, mergeCalendar, monthPriority, monthSort,
+  sortCalendar, statusLabel, type CalendarFilter, type CalendarItem,
 } from '../src/calendar.js';
 import { categoryColour } from '../src/events.js';
 
@@ -107,4 +107,41 @@ test('monthSort: going, shortlisted and shoots outrank a wall of all-day events'
   assert.deepEqual(sorted.slice(0, 4).map(monthPriority), [0, 1, 2, 3]);
   assert.ok(ids(sorted).slice(4, 84).every((id) => id.startsWith('all')), 'then the plain all-day events');
   assert.equal(sorted[sorted.length - 1].id, 'timed', 'plain timed events come after plain all-day ones');
+});
+
+/** One event of each status plus a shoot, which every matchesFilter test draws from. */
+const mixed = () => mergeCalendar(
+  [
+    event('normal'),
+    event('going', { myRsvp: 'going' }),
+    event('shortlisted', { starred: true }),
+    event('interested', { myRsvp: 'interested' }),
+  ],
+  [shoot('s1')]
+);
+const shown = (filters: CalendarFilter[]) =>
+  ids(mixed().filter((item) => matchesFilter(item, new Set(filters))));
+
+test('matchesFilter: an empty set matches everything, plain events included', () => {
+  assert.deepEqual(shown([]), ['normal', 'going', 'shortlisted', 'interested', 's1']);
+});
+
+test('matchesFilter: {shoots} matches only a shoot', () => {
+  assert.deepEqual(shown(['shoots']), ['s1']);
+});
+
+test('matchesFilter: {going, shoots} matches going events and shoots only', () => {
+  assert.deepEqual(shown(['going', 'shoots']), ['going', 's1']);
+});
+
+test('matchesFilter: any non-empty set excludes a normal event', () => {
+  const filters: CalendarFilter[] = ['going', 'shortlisted', 'interested', 'shoots'];
+  for (const key of filters) {
+    assert.ok(!shown([key]).includes('normal'), `normal is hidden when ${key} is selected`);
+    assert.deepEqual(shown(filters).filter((id) => id === 'normal'), [], 'normal is hidden when all statuses are selected');
+  }
+});
+
+test('matchesFilter: {interested} matches interested events', () => {
+  assert.deepEqual(shown(['interested']), ['interested']);
 });

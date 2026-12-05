@@ -1,20 +1,21 @@
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import type { Shoot, ShootInput, ShootStatus, User } from '../api.js';
 import {
-  calendarColour, groupCalendarByDay, mergeCalendar, monthSort, sortCalendar, statusLabel, type CalendarItem,
+  calendarColour, groupCalendarByDay, matchesFilter, mergeCalendar, monthSort, sortCalendar, statusLabel, type CalendarItem,
 } from '../calendar.js';
 import { categoriesOf, dayKey, decodeEntities, isOver } from '../events.js';
 import { useEvents } from '../useEvents.js';
 import { useShoots } from '../useShoots.js';
+import CalendarLink from '../components/CalendarLink.js';
 import EventDetail from '../components/EventDetail.js';
 import ShootDialog from '../components/ShootDialog.js';
-import { Camera, Check, LayoutGrid, List, MapPin, Plus, Star, UiIcon, Users } from '../components/UiIcon.js';
+import { Camera, Check, LayoutGrid, Link2, List, MapPin, Plus, Star, UiIcon, Users } from '../components/UiIcon.js';
 import '../calendar.css';
 
 /**
  * The diary view: an agenda of what is coming up, and a month grid for "is this weekend busy".
- * Ported from event-scout's calendar without its week view, past months or subscription feed.
+ * Ported from event-scout's calendar without its week view or past months.
  * Events and the signed-in user's shoots share the same rows, colours and filters.
  */
 
@@ -29,7 +30,6 @@ const FILTERS = [
   { key: 'shoots', label: 'Shoots' },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]['key'];
-const ALL_FILTERS: FilterKey[] = FILTERS.map((f) => f.key);
 
 const SHOOT_LABELS: Record<ShootStatus, string> = {
   planned: 'Planned', booked: 'Booked', done: 'Done', cancelled: 'Cancelled',
@@ -106,8 +106,10 @@ export default function Calendar({ user }: { user: User | null }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [category, setCategory] = useState('');
-  const [filters, setFilters] = useState<Set<FilterKey>>(() => new Set(ALL_FILTERS));
-  const allFilters = filters.size === ALL_FILTERS.length;
+  // No ticked status is the "All" state: everything, plain events included.
+  const [filters, setFilters] = useState<Set<FilterKey>>(() => new Set());
+  const allFilters = filters.size === 0;
+  const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [shootDialog, setShootDialog] = useState<{
     initial: Partial<Shoot>;
     shoot?: Shoot;
@@ -162,13 +164,11 @@ export default function Calendar({ user }: { user: User | null }) {
       if (category) {
         if (item.kind !== 'event' || item.event?.category !== category) return false;
       }
-      // All four ticked is the unfiltered calendar: plain events included.
-      if (allFilters) return true;
-      if (item.kind === 'shoot') return filters.has('shoots');
-      return Boolean(item.status) && filters.has(item.status as FilterKey);
+      // An empty set is the unfiltered calendar: plain events included.
+      return matchesFilter(item, filters);
     });
     return sortCalendar(list);
-  }, [allItems, category, filters, allFilters]);
+  }, [allItems, category, filters]);
 
   const toggleFilter = (key: FilterKey) => {
     setFilters((current) => {
@@ -223,10 +223,6 @@ export default function Calendar({ user }: { user: User | null }) {
     <div className="page">
       <div className="filterbar">
         <div className="chiprow">
-          <Link className="chip" to="/events">List</Link>
-          <Link className="chip active" to="/calendar">Calendar</Link>
-        </div>
-        <div className="chiprow">
           {VIEWS.map((v) => (
             <button key={v.key} className={`chip ${view === v.key ? 'active' : ''}`} onClick={() => setView(v.key)} aria-pressed={view === v.key}>
               <UiIcon icon={v.icon} size={14} /> {v.label}
@@ -246,6 +242,15 @@ export default function Calendar({ user }: { user: User | null }) {
             <UiIcon icon={Plus} size={14} /> Add shoot
           </button>
         )}
+        {user && (
+          <button
+            className={`chip${subscribeOpen ? ' active' : ''}`}
+            aria-expanded={subscribeOpen}
+            onClick={() => setSubscribeOpen(!subscribeOpen)}
+          >
+            <UiIcon icon={Link2} size={14} /> Subscribe
+          </button>
+        )}
       </div>
 
       <div className="calcontrols">
@@ -254,7 +259,7 @@ export default function Calendar({ user }: { user: User | null }) {
             <input
               type="checkbox"
               checked={allFilters}
-              onChange={() => setFilters(allFilters ? new Set() : new Set(ALL_FILTERS))}
+              onChange={() => setFilters(new Set())}
             />
             <span>All</span>
           </label>
@@ -270,6 +275,8 @@ export default function Calendar({ user }: { user: User | null }) {
           {categories.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
       </div>
+
+      {user && subscribeOpen && <CalendarLink compact />}
 
       {error && <p className="status-line error">{error}</p>}
       {shootsError && <p className="status-line error">{shootsError}</p>}

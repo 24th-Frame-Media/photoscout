@@ -241,10 +241,6 @@ export default function Events({ user }: { user: User | null }) {
       </div>
 
       <div className="filterbar">
-        <div className="chiprow">
-          <Link className="chip active" to="/events">List</Link>
-          <Link className="chip" to="/calendar">Calendar</Link>
-        </div>
         <input className="search" type="search" aria-label="Search events and venues" placeholder="Search events, venues…" value={filters.search} onChange={(e) => set({ search: e.target.value })} />
         <div className="chiprow" role="group" aria-label="When">
           {DATE_CHIPS.map((c) => (

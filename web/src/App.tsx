@@ -82,7 +82,6 @@ export default function App() {
     path === '/'
       ? location.pathname === '/'
       : location.pathname.startsWith(path) ||
-        (path === '/events' && location.pathname === '/calendar') ||
         (path === '/spots' && location.pathname.startsWith('/places/'));
 
   return (

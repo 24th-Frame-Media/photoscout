@@ -324,6 +324,15 @@
 
 .ps-browse .filterbar { margin-bottom: var(--sp-2); }
 
+.ps-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.ps-empty > button { margin-left: auto; }
+
 .ps-tablewrap { overflow-x: auto; }
 
 /* --- segmented tabs ------------------------------------------------------ */

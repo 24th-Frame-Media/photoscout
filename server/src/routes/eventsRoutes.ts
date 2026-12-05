@@ -235,10 +235,22 @@ export function eventsAndCalendarRouter(db: Db): express.Router {
       .prepare(`${COMMUNITY_SELECT} WHERE u.banned = 0 AND e.hidden = 0 AND ${STILL_ON} AND e.visibility = 'public' ORDER BY e.start_time, e.id LIMIT 500`)
       .all('', new Date().toISOString()) as unknown as CommunityRow[])
       .map((r) => ({ uid: `community:${r.id}`, title: r.title, description: r.description, startTime: r.start_time, endTime: r.end_time, venueName: r.venue_name, address: r.address, url: '', lat: r.lat, lng: r.lng }));
-    const all = [...listed, ...community];
+    // The token's owner always sees their own shoots, in the full feed and the
+    // shortlist: a shoot is private to them and never appears on anyone else's.
+    const shoots = db.handle
+      .prepare('SELECT id, title, notes, start_time, end_time, spot_name, lat, lng FROM shoots WHERE owner_id = ? ORDER BY start_time, id LIMIT 500')
+      .all(userId) as unknown as { id: string; title: string; notes: string; start_time: string; end_time: string | null; spot_name: string; lat: number | null; lng: number | null }[];
+    const planned = shoots.map((r) => ({
+      uid: `shoot:${r.id}`, title: r.title, description: r.notes, startTime: r.start_time, endTime: r.end_time,
+      venueName: r.spot_name, address: '', url: '', lat: r.lat, lng: r.lng,
+    }));
+    const all = [...listed, ...community, ...planned];
     res.set('Content-Type', 'text/calendar; charset=utf-8');
     res.set('Cache-Control', 'private, max-age=300');
-    res.send(buildIcs(all, { name: starredOnly ? 'PhotoScout - shortlist' : 'PhotoScout events', description: `${all.length} events from PhotoScout` }));
+    res.send(buildIcs(all, {
+      name: starredOnly ? 'PhotoScout - shortlist' : 'PhotoScout events and shoots',
+      description: `${all.length} events and shoots from PhotoScout`,
+    }));
   });
 
   return router;

@@ -30,6 +30,7 @@ import { CATEGORIES, category, groupLayers, loadVisibility, saveVisibility, type
 import { pluginRegistry } from '../plugins/registry.js';
 import { legendCategory, PluginCornerPanels, PluginSidePanel, usePluginRegistry } from '../plugins/react.js';
 import { applyBaseRailHighlight, effectiveRailOn, restoreBaseRailHighlight, type BaseRailPaintSnapshot } from '../map/baseRailHighlight.js';
+import { canAddSpotFromMap } from '../map/addSpotFromMap.js';
 import { buildRailPassPopupHtml, clickableRailLayerIds } from '../map/railPasses.js';
 import { deadReckon, formatPlaneDetails } from '../map/planes.js';
 import { useMapTime } from '../time.js';
@@ -149,9 +150,8 @@ export default function MapPage({ user }: { user: User | null }) {
   const [selected, setSelected] = useState<Selection>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [stagingMode, setStagingMode] = useState(false);
-  /** Where a signed-in user is suggesting a public spot, once they have right-clicked, long-pressed or used the Add menu. */
+  /** Where a signed-in user is suggesting a public spot, after choosing it in the "+ Add" menu. */
   const [suggestAt, setSuggestAt] = useState<{ lat: number; lng: number } | null>(null);
-  const canSuggest = useRef(false);
   const [mode, setMode] = useState<'browse' | 'pick-spot' | 'draw' | 'anchor'>('browse');
   const [sheetSize, setSheetSize] = useState<'peek' | 'half'>('peek');
   // The Activity log and the Nearby list share the map's bottom-right corner, so opening one closes the other.
@@ -522,28 +522,27 @@ export default function MapPage({ user }: { user: User | null }) {
     };
   }, [map]);
 
-  // Suggest a spot: right-click, or hold a finger down for just over half a second, anywhere on the map.
-  canSuggest.current = !!user && mode === 'browse' && !editing && !stagingMode;
+  // Right-click, or hold a finger down for just over half a second, starts a new spot when the user may add one —
+  // the same gate as the "+ Add" menu. Suggesting a public spot is only in that menu.
+  const addSpotAllowed = canAddSpotFromMap(user, mode, editing, stagingMode);
   useEffect(() => {
-    if (!map) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancel = () => { clearTimeout(timer); timer = undefined; };
-    const open = (at: { lat: number; lng: number }) => { if (canSuggest.current) setSuggestAt({ lat: at.lat, lng: at.lng }); };
-    const onContext = (e: MapMouseEvent) => { e.originalEvent.preventDefault(); open(e.lngLat); };
-    const onTouch = (e: { lngLat: { lat: number; lng: number }; points?: unknown[] }) => {
-      cancel();
-      if ((e.points?.length ?? 1) === 1) timer = setTimeout(() => open(e.lngLat), 600);
+    // Attach only while adding is allowed, so MapLibre leaves the browser's context menu alone otherwise. MapLibre
+    // fires its own contextmenu after a single-finger long press, so touch needs no separate handler.
+    if (!map || !addSpotAllowed) return;
+    const open = (at: { lat: number; lng: number }) => {
+      setSuggestAt(null);
+      setSelected(null);
+      setEditing({ type: 'spot', draft: newSpot(at.lat, at.lng) });
+      setMode('browse');
+      focus(at.lng, at.lat);
+    };
+    const onContext = (e: MapMouseEvent) => {
+      e.originalEvent.preventDefault();
+      open(e.lngLat);
     };
     map.on('contextmenu', onContext);
-    map.on('touchstart', onTouch);
-    for (const ev of ['touchmove', 'touchend', 'touchcancel', 'dragstart', 'zoomstart'] as const) map.on(ev, cancel);
-    return () => {
-      cancel();
-      map.off('contextmenu', onContext);
-      map.off('touchstart', onTouch);
-      for (const ev of ['touchmove', 'touchend', 'touchcancel', 'dragstart', 'zoomstart'] as const) map.off(ev, cancel);
-    };
-  }, [map, user]);
+    return () => { map.off('contextmenu', onContext); };
+  }, [map, addSpotAllowed]);
   useEffect(() => {
     if (!map || !suggestAt) return;
     const pin = new Marker({ color: '#f5a623' }).setLngLat([suggestAt.lng, suggestAt.lat]).addTo(map);
@@ -1408,7 +1407,7 @@ export default function MapPage({ user }: { user: User | null }) {
               setEditing({ type: 'place', draft: { name: '', notes: '', access: '', visibility: 'private', lat: centre.lat, lng: centre.lng, kind: 'polygon', coords: [] } });
               setMode('draw');
             } },
-            { key: 'suggest', label: 'Suggest a public spot', title: 'Send a place to the moderators for the public map. Right-click or long-press the map to pick the place', onSelect: () => setSuggestAt({ lat: centre.lat, lng: centre.lng }) },
+            { key: 'suggest', label: 'Suggest a public spot', title: 'Send a place to the moderators for the public map. Right-click or long-press the map to add a spot', onSelect: () => setSuggestAt({ lat: centre.lat, lng: centre.lng }) },
           ] }] : []),
         ]} />
       </div>

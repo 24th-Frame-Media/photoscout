@@ -74,6 +74,33 @@ test('your own stars narrow it and your own hides are left out', async () => {
   assert.ok(shortlist.includes('Event one') && !shortlist.includes('Event two'));
 });
 
+test('your own shoots ride along, in the full feed and the shortlist, and stay private', async () => {
+  const made = await alice('POST', '/api/shoots', {
+    title: 'Alice private shoot',
+    notes: 'bring the 70-200',
+    startTime: '2035-06-01T05:00:00.000Z',
+    endTime: '2035-06-01T07:00:00.000Z',
+    status: 'booked',
+  });
+  assert.equal(made.status, 201, made.text);
+  const shootId = made.json.shoot.id as string;
+
+  const aliceToken = tokenOf((await alice('POST', '/api/calendar-link')).json.url);
+  const full = (await feed(aliceToken)).text;
+  assert.ok(full.includes('Alice private shoot'), 'the feed has the shoot title');
+  assert.ok(full.includes('UID:shoot:'), 'the shoot has its own UID namespace');
+  assert.ok(full.includes(`UID:shoot:${shootId}@event-scout`), 'the shoot UID names the shoot');
+  assert.ok(full.includes('Event one'), 'public events still come through');
+
+  const shortlist = (await feed(aliceToken, '?starred=1')).text;
+  assert.ok(shortlist.includes('Alice private shoot'), 'the shortlist keeps your own shoots');
+
+  const bobToken = tokenOf((await bob('POST', '/api/calendar-link')).json.url);
+  const bobs = (await feed(bobToken)).text;
+  assert.ok(!bobs.includes('Alice private shoot'), "someone else's feed does not get your shoot");
+  assert.ok(!bobs.includes(`UID:shoot:${shootId}@event-scout`));
+});
+
 test('suspending someone ends their link for good', async () => {
   const token = tokenOf((await bob('POST', '/api/calendar-link')).json.url);
   assert.equal((await feed(token)).status, 200);

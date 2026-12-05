@@ -11,6 +11,24 @@ export type EventStatus = 'going' | 'shortlisted' | 'interested' | 'normal';
 /** An event's status, plus the one kind of row that is not an event. */
 export type CalendarStatus = EventStatus | 'shoot';
 
+/** The status checkboxes on the calendar page; a shoot is its own kind. */
+export type CalendarFilter = 'going' | 'shortlisted' | 'interested' | 'shoots';
+
+/**
+ * Does a row pass the status filter? No selected statuses shows everything,
+ * plain events included. A selection is ORed: a row shows when its own status
+ * (or "shoots" for a shoot) is in the set, and a plain event never matches a
+ * non-empty set.
+ */
+export function matchesFilter(
+  item: Pick<CalendarItem, 'kind' | 'status'>,
+  filters: ReadonlySet<CalendarFilter>,
+): boolean {
+  if (filters.size === 0) return true;
+  if (item.kind === 'shoot') return filters.has('shoots');
+  return filters.has(item.status as CalendarFilter);
+}
+
 export const CALENDAR_COLOURS = {
   going: 'var(--green)',
   shortlisted: 'var(--accent)',

@@ -201,11 +201,11 @@ export default function PlanShoot({ user }: { user: User | null }) {
   useEffect(() => { api.routes().then(setRoutes).catch(() => {}); }, []);
   const origin = from === 'map' ? readCentre() ?? settings?.home : settings?.home;
 
+  // Every readable spot, once. The "Within N km" slider only narrows the browse table below;
+  // fetching with `near`/`radiusKm` used to hide distant spots from Target entirely.
   useEffect(() => {
-    if (!origin) return;
-    setSpots(null); setCrowdScores({});
-    api.spots({ near: `${origin.lat},${origin.lng}`, radiusKm }).then(setSpots).catch((err) => setError((err as Error).message));
-  }, [origin?.lat, origin?.lng, radiusKm]);
+    api.spots().then(setSpots).catch((err) => setError((err as Error).message));
+  }, []);
 
   useEffect(() => {
     if (!spots) return;
@@ -217,16 +217,19 @@ export default function PlanShoot({ user }: { user: User | null }) {
   }, [spots]);
 
   const rows = useMemo(() => {
-    if (!spots || !origin) return [];
+    if (!spots) return [];
     const now = new Date();
     return spots.map((spot): Row => {
       const good = nextGoodWindow(spot, now, days);
       const align = alignments(spot, now, days, 1)[0] ?? null;
       const first = [good?.start, align?.start].filter(Boolean).sort((a, b) => a!.getTime() - b!.getTime())[0];
       const hours = first ? (first.getTime() - now.getTime()) / 3_600_000 : 1e6;
-      return { spot, km: haversineKm(origin.lat, origin.lng, spot.lat, spot.lng), good, align, score: hours - (align ? ALIGN_BONUS_H : 0) + crowdPenaltyHours(crowdScores[spot.id]) };
+      return { spot, km: origin ? haversineKm(origin.lat, origin.lng, spot.lat, spot.lng) : Number.NaN, good, align, score: hours - (align ? ALIGN_BONUS_H : 0) + crowdPenaltyHours(crowdScores[spot.id]) };
     }).sort((a, b) => a.score - b.score);
-  }, [spots, crowdScores, days]);
+  }, [spots, origin?.lat, origin?.lng, crowdScores, days]);
+
+  /** Default target: closest readable spot, so a lone far-away spot still gets picked. */
+  const nearest = useMemo(() => rows.reduce<Row | null>((best, r) => (!best || r.km < best.km ? r : best), null), [rows]);
 
   const [linkedSpot, setLinkedSpot] = useState<Spot | null>(null);
   const spotId = params.get('spot');
@@ -237,7 +240,7 @@ export default function PlanShoot({ user }: { user: User | null }) {
   const planRoute = routeId ? routes.find((r) => r.id === routeId) ?? null : null;
   const routeAnchor = planRoute ? routePlanAnchor(planRoute.vertices, planRoute.staging) : null;
   const routePlan = planRoute && routeAnchor ? { id: planRoute.id, name: planRoute.name, lat: routeAnchor.lat, lng: routeAnchor.lng, facingDeg: null, notes: planRoute.notes } as Spot : null;
-  const plan = routePlan ?? (routeId ? null : spots?.find((s) => s.id === spotId) ?? (linkedSpot?.id === spotId ? linkedSpot : null) ?? rows[0]?.spot ?? null);
+  const plan = routePlan ?? (routeId ? null : spots?.find((s) => s.id === spotId) ?? (linkedSpot?.id === spotId ? linkedSpot : null) ?? nearest?.spot ?? null);
 
   /** This target's shoots in the visible range, for the compact schedule list. */
   const planShoots = useMemo(() => {
@@ -400,7 +403,13 @@ export default function PlanShoot({ user }: { user: User | null }) {
   };
   const pick = (d: Date) => set({ at: localIso(d), tab: 'day' });
 
-  const filteredRows = rows.filter((r) => r.spot.name.toLowerCase().includes(spotQuery.toLowerCase()));
+  const query = spotQuery.trim().toLowerCase();
+  // An unknown distance (settings still loading) stays visible instead of pretending nothing is near.
+  const withinRadius = rows.filter((r) => !(r.km > radiusKm));
+  const filteredRows = withinRadius.filter((r) => r.spot.name.toLowerCase().includes(query));
+  const farthestKm = rows.reduce((max, r) => (Number.isFinite(r.km) ? Math.max(max, r.km) : max), 0);
+  const widenTo = Math.min(300, Math.max(radiusKm + 5, Math.ceil((farthestKm + 0.001) / 5) * 5));
+  const nearestKm = nearest && Number.isFinite(nearest.km) ? nearest.km : null;
   const rs = plan ? sunriseSunset(focus, plan.lat, plan.lng) : null;
   const mp = moonPhase(focus);
   const dayList = useMemo(() => Array.from({ length: days }, (_, i) => addDays(fromDay, i)), [fromDay.getTime(), days]);
@@ -576,9 +585,9 @@ export default function PlanShoot({ user }: { user: User | null }) {
           <label htmlFor="plan-spot-select">Target</label>
           <div className="ps-targetrow">
             <select id="plan-spot-select" value={routeId ? `route:${routeId}` : plan ? `spot:${plan.id}` : ''} onChange={(e) => { const [kind, id] = e.target.value.split(':'); set(kind === 'route' ? { route: id, spot: null, at: null } : { spot: id, route: null, at: null }); }} aria-label="Target">
-              {!plan && <option value="">{spots ? 'No spots' : 'Loading'}</option>}
+              {!plan && <option value="">{!spots ? 'Loading' : rows.length ? 'Select a spot' : 'No spots'}</option>}
               {plan && !routeId && !rows.some((r) => r.spot.id === plan.id) && <option value={`spot:${plan.id}`}>{plan.name}</option>}
-              {rows.map((r) => <option key={r.spot.id} value={`spot:${r.spot.id}`}>{r.spot.name} · {r.km.toFixed(0)} km</option>)}
+              {rows.map((r) => <option key={r.spot.id} value={`spot:${r.spot.id}`}>{r.spot.name}{Number.isFinite(r.km) ? ` · ${r.km.toFixed(0)} km` : ''}</option>)}
               {routes.map((r) => <option key={r.id} value={`route:${r.id}`}>{r.name} · route</option>)}
             </select>
             <button
@@ -614,7 +623,28 @@ export default function PlanShoot({ user }: { user: User | null }) {
             <input type="search" placeholder="Filter spots" value={spotQuery} onChange={(e) => setSpotQuery(e.target.value)} aria-label="Filter spots" />
           </div>
           <p className="hint">Ranked by the next good light or sun/moon alignment over the next {days} days; alignments rank higher, crowded venues lower.</p>
-          {filteredRows.length === 0 ? <div className="empty">No spots match.</div> : (
+          {!spots ? <div className="empty">Loading spots…</div>
+            : rows.length === 0 ? <div className="empty">No spots yet. Add one on the map to plan a shoot.</div>
+            : filteredRows.length === 0 ? (
+              <div className="empty ps-empty">
+                {withinRadius.length === 0 ? (
+                  <>
+                    <span>
+                      No spots within {radiusKm} km.
+                      {nearestKm != null ? ` Nearest is ${nearestKm.toFixed(1)} km away.` : ''}
+                    </span>
+                    {widenTo > radiusKm
+                      ? <button type="button" className="ps-mini" onClick={() => setRadiusKm(widenTo)}>Widen to {widenTo} km</button>
+                      : <span>The slider stops at 300 km; the farthest spot is {Math.round(farthestKm)} km away.</span>}
+                  </>
+                ) : (
+                  <>
+                    <span>No spots match “{spotQuery.trim()}”.</span>
+                    <button type="button" className="ps-mini" onClick={() => setSpotQuery('')}>Clear filter</button>
+                  </>
+                )}
+              </div>
+            ) : (
             <div className="ps-tablewrap">
               <table className="triptable">
                 <thead><tr><th></th><th>Spot</th><th>Distance</th><th>Next good light</th><th>Alignment</th></tr></thead>
@@ -628,7 +658,7 @@ export default function PlanShoot({ user }: { user: User | null }) {
                         }}>Plan</button>
                       </td>
                       <td><Link to={`/?spot=${r.spot.id}`}>{r.spot.name}</Link></td>
-                      <td>{r.km.toFixed(1)} km</td>
+                      <td>{Number.isFinite(r.km) ? `${r.km.toFixed(1)} km` : '—'}</td>
                       <td>{r.good ? `${PHASE_LABEL[r.good.phase]} · ${when(r.good.start)}–${hhmm(r.good.end)}` : '—'}</td>
                       <td>{r.align ? <><UiIcon icon={r.align.body === 'sun' ? Sun : Moon} size={14} /> {when(r.align.start)} · {Math.round(r.align.azimuth)}°</> : '—'}</td>
                     </tr>
@@ -671,7 +701,7 @@ export default function PlanShoot({ user }: { user: User | null }) {
       </nav>
 
       <div className="no-print">
-        {!plan && spots && <div className="empty">No target selected. Pick a spot or route, or use Browse nearby to widen the radius.</div>}
+        {!plan && spots && <div className="empty">{rows.length ? 'No target selected. Pick a spot or route from Target.' : 'No spots yet. Add one on the map to plan a shoot.'}</div>}
 
         {plan && tab === 'rec' && (
           <section>

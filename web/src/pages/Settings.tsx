@@ -22,6 +22,7 @@ import PluginSettingsForm from '../settings/PluginSettingsForm.js';
 import { pluginsApi, type PluginStatus } from '../settings/pluginsApi.js';
 import { TabGroup } from '../settings/tabs.js';
 import ActivityLog from '../components/ActivityLog.js';
+import CalendarLink from '../components/CalendarLink.js';
 import {
   Activity,
   Armchair,
@@ -464,45 +465,6 @@ function Account({ user, account, email, hasPassword, onChange }: { user: User; 
       </form>
       {pwMsg && <p className="status-line ok">{pwMsg}</p>}
       {pwErr && <p className="status-line error">{pwErr}</p>}
-    </section>
-  );
-}
-
-/**
- * The secret link a calendar app subscribes to: the public events plus your shortlist.
- * Only a hash is kept, so the link is shown once, when it is made; making another replaces the old one.
- */
-function CalendarLink() {
-  const [exists, setExists] = useState<boolean | null>(null);
-  const [url, setUrl] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { api.calendarLink().then((r) => setExists(r.exists)).catch((err) => setError((err as Error).message)); }, []);
-
-  const run = async (fn: () => Promise<void>) => {
-    setError('');
-    setBusy(true);
-    try { await fn(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
-  };
-  const make = () => run(async () => { setUrl((await api.makeCalendarLink()).url); setExists(true); });
-  const revoke = () => run(async () => { await api.revokeCalendarLink(); setUrl(''); setExists(false); });
-
-  return (
-    <section className="calendarlink">
-      <h2><UiIcon icon={Calendar} size={18} /> Calendar link</h2>
-      <p className="hint">Subscribe from Google Calendar, Apple Calendar or Outlook to see the public events, minus any you have hidden. Add <code>?starred=1</code> to the end for your shortlist only. Anyone with the link can read the feed, so keep it to yourself.</p>
-      {url && (
-        <>
-          <input readOnly value={url} onFocus={(e) => e.target.select()} aria-label="Calendar link" />
-          <p className="hint">Copy it now. It cannot be shown again; make a new one if you lose it.</p>
-        </>
-      )}
-      <div className="eventcard__actions">
-        <button className="primary" disabled={busy || exists === null} onClick={() => void make()}>{exists ? 'Make a new link' : 'Make a link'}</button>
-        {exists && <button disabled={busy} onClick={() => void revoke()}>Turn it off</button>}
-        {exists && !url && <span className="hint">You have a link. Making a new one stops the old one working.</span>}
-      </div>
-      {error && <p className="status-line error">{error}</p>}
     </section>
   );
 }
