@@ -24,6 +24,50 @@ import { parseEnd, parseWhen } from '../shared/when.js';
 
 const BASE = 'https://allevents.in';
 
+/**
+ * Australian metros with an AllEvents city page, and roughly where each sits.
+ *
+ * A town the site does not cover has no page of its own, but its nearest city
+ * page still lists the events people there might travel to. This is only ever
+ * used as a fallback, and the events it returns still have to pass the area's
+ * own radius check.
+ */
+export interface AlleventsMetro {
+  slug: string;
+  lat: number;
+  lng: number;
+}
+
+export const ALLEVENTS_METROS: readonly AlleventsMetro[] = [
+  { slug: 'sydney', lat: -33.8688, lng: 151.2093 },
+  { slug: 'newcastle', lat: -32.9283, lng: 151.7817 },
+  { slug: 'wollongong', lat: -34.4278, lng: 150.8931 },
+  { slug: 'canberra', lat: -35.2809, lng: 149.13 },
+  { slug: 'melbourne', lat: -37.8136, lng: 144.9631 },
+  { slug: 'brisbane', lat: -27.4698, lng: 153.0251 },
+  { slug: 'perth', lat: -31.9523, lng: 115.8613 },
+  { slug: 'adelaide', lat: -34.9285, lng: 138.6007 },
+  { slug: 'hobart', lat: -42.8821, lng: 147.3272 },
+  { slug: 'darwin', lat: -12.4634, lng: 130.8456 },
+];
+
+/** How far an area may be from a metro page before the fallback is pointless. */
+export const ALLEVENTS_METRO_KM = 300;
+
+/** The nearest listed metro, or null when none is within `maxKm`. */
+export function nearestAlleventsMetro(lat: number, lng: number, maxKm = ALLEVENTS_METRO_KM): AlleventsMetro | null {
+  let nearest: AlleventsMetro | null = null;
+  let nearestKm = Infinity;
+  for (const metro of ALLEVENTS_METROS) {
+    const km = haversineKm(lat, lng, metro.lat, metro.lng);
+    if (km < nearestKm) {
+      nearest = metro;
+      nearestKm = km;
+    }
+  }
+  return nearest && nearestKm <= maxKm ? nearest : null;
+}
+
 const PAGE_TIMEOUT_MS = 15_000;
 const PAGE_SPACING_MS = 500;
 const MAX_PAGE_BYTES = 10 * 1024 * 1024;
@@ -338,6 +382,22 @@ export const allevents: EventSourceAdapter = {
 
     if (attempted > 0 && failed === attempted) {
       throw new Error(`Every AllEvents page failed — ${failures[0] ?? 'no page answered'}`);
+    }
+
+    // Bathurst and other towns AllEvents does not cover answer with a generic
+    // search page and no ItemList. Borrow the nearest metro's first page once,
+    // then let the existing area filter throw away anything too far away —
+    // Kandos, for instance, keeps none of Sydney's events.
+    if (events.length === 0) {
+      const metro = nearestAlleventsMetro(loc.lat, loc.lng);
+      if (metro && metro.slug !== slug) {
+        try {
+          add(await fetchPage(metro.slug, 1));
+        } catch {
+          // A fallback that does not answer is still a clean empty result:
+          // the area's own page did answer, it simply had nothing.
+        }
+      }
     }
     return events;
   },

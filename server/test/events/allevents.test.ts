@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 
 import {
   ALLEVENTS_MAX_PAGES,
+  ALLEVENTS_METROS,
   alleventsPageCount,
   alleventsPageUrl,
   alleventsSlug,
   nearAlleventsArea,
+  nearestAlleventsMetro,
   parseAlleventsPage,
 } from '../../src/events/sources/allevents.js';
 import type { Location, RawEvent } from '../../src/events/sources/types.js';
@@ -158,4 +160,60 @@ test('the area filter follows coordinates, and falls back to the town name', () 
   const unplaced = { ...base, lat: undefined, lng: undefined, address: 'Bondi Junction, Sydney, NSW' };
   assert.equal(nearAlleventsArea(unplaced, loc), true);
   assert.equal(nearAlleventsArea({ ...unplaced, address: 'Perth, WA' }, loc), false);
+});
+
+test('the metro list covers the capitals and large cities the fallback needs', () => {
+  const slugs = ALLEVENTS_METROS.map((m) => m.slug);
+  for (const slug of [
+    'sydney', 'newcastle', 'wollongong', 'canberra', 'melbourne',
+    'brisbane', 'perth', 'adelaide', 'hobart', 'darwin',
+  ]) {
+    assert.ok(slugs.includes(slug), `missing ${slug}`);
+  }
+});
+
+test('Bathurst and Eastern Creek fall back to the Sydney page', () => {
+  // Bathurst is ~159 km from Sydney, Eastern Creek ~34 km.
+  assert.equal(nearestAlleventsMetro(-33.419, 149.577)?.slug, 'sydney');
+  assert.equal(nearestAlleventsMetro(-33.806, 150.85)?.slug, 'sydney');
+});
+
+test('a place with no metro within 300 km has no fallback at all', () => {
+  // Alice Springs: the nearest listed metro is Adelaide, over 1300 km away.
+  assert.equal(nearestAlleventsMetro(-23.698, 133.88), null);
+});
+
+test('Kandos is within 300 km of Sydney, but keeps none of its events', () => {
+  // The distance is ~161 km, so the metro rule does pick Sydney; the area's
+  // own 45 km filter (30 km radius * AREA_SLACK) is what empties it.
+  const loc: Location = { lat: -32.859, lng: 149.974, radiusKm: 30, city: 'Kandos' };
+  assert.equal(nearestAlleventsMetro(loc.lat, loc.lng)?.slug, 'sydney');
+
+  const sydneyEvent: RawEvent = {
+    sourceId: 'allevents:/sydney/example/1',
+    title: 'Sydney event',
+    startTime: '2026-12-19T00:00:00.000Z',
+    lat: -33.8688,
+    lng: 151.2093,
+    address: 'Sydney, NSW',
+  };
+  assert.equal(nearAlleventsArea(sydneyEvent, loc), false);
+});
+
+test('fallback events are kept only when the area radius reaches them', () => {
+  const sydneyEvent: RawEvent = {
+    sourceId: 'allevents:/sydney/example/1',
+    title: 'Sydney event',
+    startTime: '2026-12-19T00:00:00.000Z',
+    lat: -33.8688,
+    lng: 151.2093,
+    address: 'Sydney, NSW',
+  };
+  const easternCreek: Location = { lat: -33.806, lng: 150.85, radiusKm: 30, city: 'Eastern Creek' };
+  const bathurst: Location = { lat: -33.419, lng: 149.577, radiusKm: 100, city: 'Bathurst' };
+
+  // Eastern Creek's 45 km reach includes Sydney; Bathurst's 150 km does not
+  // quite reach the CBD, which is ~159 km away.
+  assert.equal(nearAlleventsArea(sydneyEvent, easternCreek), true);
+  assert.equal(nearAlleventsArea(sydneyEvent, bathurst), false);
 });
