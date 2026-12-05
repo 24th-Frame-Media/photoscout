@@ -250,7 +250,7 @@ function row(over: Partial<EventRow> = {}): EventRow {
     llm_venue_name: '', llm_address: '', llm_price_text: '', llm_photo_score: null,
     llm_start_time: '', llm_end_time: '', llm_date_only: null, llm_when_note: '', llm_status: '', llm_status_note: '',
     vision_venue_name: '', vision_address: '', vision_price_text: '', vision_note: '',
-    edit_title: '', edit_description: '', edit_start_time: '', edit_venue_name: '', edit_address: '',
+    edit_title: '', edit_description: '', edit_start_time: '', edit_end_time: '', edit_venue_name: '', edit_address: '',
     edit_category: '', edit_price_text: '', edit_image_url: '', edit_photo_score: null,
     ...over,
   };
