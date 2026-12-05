@@ -1,19 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+
 import '../core/api_client.dart';
+import '../core/event_format.dart';
 import '../models/models.dart';
+import 'event_detail_screen.dart';
 import 'spot_detail_screen.dart';
 
 class MapScreen extends StatefulWidget {
   final PhotoScoutApiClient api;
   final Widget Function()? tileLayerOverride;
 
-  const MapScreen({
-    super.key,
-    required this.api,
-    this.tileLayerOverride,
-  });
+  const MapScreen({super.key, required this.api, this.tileLayerOverride});
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -74,7 +73,10 @@ class _MapScreenState extends State<MapScreen> {
   LatLng _initialCenter() {
     if (_spots.isNotEmpty) return LatLng(_spots.first.lat, _spots.first.lng);
     if (_places.isNotEmpty) return LatLng(_places.first.lat, _places.first.lng);
-    return const LatLng(-33.417, 149.581); // Bathurst / Central Tablelands default
+    return const LatLng(
+      -33.417,
+      149.581,
+    ); // Bathurst / Central Tablelands default
   }
 
   void _showSpotSheet(Spot spot) {
@@ -88,7 +90,9 @@ class _MapScreenState extends State<MapScreen> {
           children: [
             Text(spot.name, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 4),
-            Text('${spot.lat.toStringAsFixed(5)}, ${spot.lng.toStringAsFixed(5)}'),
+            Text(
+              '${spot.lat.toStringAsFixed(5)}, ${spot.lng.toStringAsFixed(5)}',
+            ),
             if (spot.notes.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(spot.notes, maxLines: 3, overflow: TextOverflow.ellipsis),
@@ -134,7 +138,9 @@ class _MapScreenState extends State<MapScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(candidate.name, style: Theme.of(context).textTheme.titleLarge),
-            Text('OSM Candidate · ${candidate.lat.toStringAsFixed(5)}, ${candidate.lng.toStringAsFixed(5)}'),
+            Text(
+              'OSM Candidate · ${candidate.lat.toStringAsFixed(5)}, ${candidate.lng.toStringAsFixed(5)}',
+            ),
             if (candidate.aiEnrichment != null) ...[
               const SizedBox(height: 8),
               Text(
@@ -150,8 +156,10 @@ class _MapScreenState extends State<MapScreen> {
                   onPressed: () async {
                     Navigator.pop(context);
                     try {
-                      final ai = await widget.api
-                          .enrichLocation('candidate', candidate.id);
+                      final ai = await widget.api.enrichLocation(
+                        'candidate',
+                        candidate.id,
+                      );
                       if (!mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -175,8 +183,9 @@ class _MapScreenState extends State<MapScreen> {
                   onPressed: () async {
                     Navigator.pop(context);
                     try {
-                      final created =
-                          await widget.api.promoteCandidate(candidate.id);
+                      final created = await widget.api.promoteCandidate(
+                        candidate.id,
+                      );
                       if (!mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text('Promoted "${created.name}"')),
@@ -196,6 +205,88 @@ class _MapScreenState extends State<MapScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  void _showEventSheet(EventItem event) {
+    final place = eventPlaceLine(event);
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(event.title, style: theme.textTheme.titleLarge),
+              const SizedBox(height: 6),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.schedule,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      eventDateLong(event),
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  ),
+                ],
+              ),
+              if (place.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.place_outlined,
+                      size: 18,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(place, style: theme.textTheme.bodyMedium),
+                    ),
+                  ],
+                ),
+              ],
+              if (event.category.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Chip(
+                  label: Text(event.category),
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ],
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    Navigator.of(sheetContext).pop();
+                    final changed = await Navigator.of(context).push<bool>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            EventDetailScreen(api: widget.api, event: event),
+                      ),
+                    );
+                    if (changed == true && mounted) await _load();
+                  },
+                  icon: const Icon(Icons.open_in_new),
+                  label: const Text('Full details'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -263,13 +354,16 @@ class _MapScreenState extends State<MapScreen> {
             point: LatLng(e.lat!, e.lng!),
             width: 30,
             height: 30,
-            child: Tooltip(
-              message: e.title,
-              child: CircleAvatar(
-                backgroundColor: e.category.toLowerCase().contains('motor')
-                    ? Colors.deepOrange
-                    : Colors.purple,
-                child: const Icon(Icons.event, size: 16, color: Colors.white),
+            child: GestureDetector(
+              onTap: () => _showEventSheet(e),
+              child: Tooltip(
+                message: e.title,
+                child: CircleAvatar(
+                  backgroundColor: e.category.toLowerCase().contains('motor')
+                      ? Colors.deepOrange
+                      : Colors.purple,
+                  child: const Icon(Icons.event, size: 16, color: Colors.white),
+                ),
               ),
             ),
           ),
@@ -287,8 +381,11 @@ class _MapScreenState extends State<MapScreen> {
               message: '${f.title} (${f.status})',
               child: const CircleAvatar(
                 backgroundColor: Colors.red,
-                child: Icon(Icons.local_fire_department,
-                    size: 15, color: Colors.white),
+                child: Icon(
+                  Icons.local_fire_department,
+                  size: 15,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
@@ -304,15 +401,11 @@ class _MapScreenState extends State<MapScreen> {
       children: [
         FlutterMap(
           mapController: _mapController,
-          options: MapOptions(
-            initialCenter: _initialCenter(),
-            initialZoom: 9,
-          ),
+          options: MapOptions(initialCenter: _initialCenter(), initialZoom: 9),
           children: [
             widget.tileLayerOverride?.call() ??
                 TileLayer(
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.photoscout.app',
                 ),
             MarkerLayer(markers: _markers()),
