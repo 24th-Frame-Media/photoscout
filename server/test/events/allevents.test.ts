@@ -83,6 +83,28 @@ test('an ItemList event keeps its date, venue, address, link and coordinates', (
   assert.equal(ev.category, 'Community');
 });
 
+test('AllEvents two-letter Australian regions are expanded, other countries left alone', () => {
+  const truncated = {
+    ...GEO_EVENT,
+    location: {
+      ...GEO_EVENT.location,
+      address: { ...GEO_EVENT.location.address, addressRegion: 'NS' },
+    },
+  };
+  const [expanded] = parseAlleventsPage(pageOf([truncated]), PAGE_URL);
+  assert.equal(expanded.address, '14 Darling Dr, Sydney, NSW');
+
+  const canadian = {
+    ...truncated,
+    location: {
+      ...truncated.location,
+      address: { ...truncated.location.address, addressCountry: 'Canada' },
+    },
+  };
+  const [unchanged] = parseAlleventsPage(pageOf([canadian]), PAGE_URL);
+  assert.equal(unchanged.address, '14 Darling Dr, Sydney, NS');
+});
+
 test('a bare date is read as local midnight and flagged dateOnly', () => {
   const [ev] = parseAlleventsPage(pageOf([DATE_ONLY_EVENT]), PAGE_URL);
   assert.equal(ev.dateOnly, true);

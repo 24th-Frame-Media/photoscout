@@ -167,6 +167,21 @@ interface PlaceParts {
   lng?: number;
 }
 
+/**
+ * AllEvents writes some Australian states in their first two letters: "NS" for
+ * NSW, "QL" for QLD, "VI" for VIC, "TS" for TAS, "CT" for ACT. Left as they
+ * are, "NS" reads as Nova Scotia and validateLocation rejects every NSW event
+ * as being in the wrong region. WA, SA and NT already come through as
+ * themselves, so only the truncated ones need saying again.
+ */
+const AU_REGION: Record<string, string> = { NS: 'NSW', QL: 'QLD', VI: 'VIC', TS: 'TAS', CT: 'ACT' };
+
+function regionText(region: string | undefined, country: string | undefined): string | undefined {
+  if (!region) return undefined;
+  if (!country || !/^(australia|au)$/i.test(country.trim())) return region;
+  return AU_REGION[region.trim().toUpperCase()] ?? region;
+}
+
 function placeOf(value: unknown): PlaceParts {
   const place = Array.isArray(value) ? value[0] : value;
   if (!place) return {};
@@ -179,7 +194,11 @@ function placeOf(value: unknown): PlaceParts {
   if (typeof rawAddress === 'string') address = rawAddress.trim() || undefined;
   else if (rawAddress && typeof rawAddress === 'object') {
     const a = rawAddress as Record<string, unknown>;
-    address = [textOf(a.streetAddress), textOf(a.addressLocality), textOf(a.addressRegion)]
+    address = [
+      textOf(a.streetAddress),
+      textOf(a.addressLocality),
+      regionText(textOf(a.addressRegion), textOf(a.addressCountry)),
+    ]
       .filter((part): part is string => Boolean(part))
       .join(', ') || undefined;
   }
