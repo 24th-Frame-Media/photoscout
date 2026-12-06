@@ -22,7 +22,7 @@ import { websearch } from './sources/websearch.js';
 import { EventSourceAdapter, Location, MissingConfigError, RawEvent, SourceStatus } from './sources/types.js';
 import { cachedGeocode, geocode, isGeocodeCached } from './geocode.js';
 import { classifyEvent } from './sources/topics.js';
-import { cleanAddress, cleanDescription, cleanEventText, validateAddress, validateDates, validateLocation } from './validate.js';
+import { cleanAddress, classifyLocation, cleanDescription, cleanEventText, validateAddress, validateDates, validateLocation } from './validate.js';
 import { localitiesFrom, resolveVenueAlias, unifyVenueNames } from './venues.js';
 import { defaultRegionFrom, isBareCityLabel, localityOf, regionOf } from './regions.js';
 import { bumpEventsVersion } from './events.js';
@@ -298,7 +298,10 @@ export async function refreshAll(options: RefreshOptions = {}): Promise<SourceSt
               }
               const where = validateLocation(ev, [loc], areaRegions);
               if (!where.ok) {
-                areaFar++;
+                // A source that returns every event regardless of the area
+                // would otherwise be reported as outside every area once per
+                // area searched. Only count it when no configured area holds it.
+                if (classifyLocation(ev, loc, locations, areaRegions) === 'outside') areaFar++;
                 continue;
               }
               kept.push({ ...ev, startTime: dates.startTime, endTime: dates.endTime ?? undefined });

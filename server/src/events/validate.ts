@@ -72,6 +72,28 @@ export function validateLocation(
   return { ok: false, reason: `${Math.round(nearest)} km outside every area` };
 }
 
+/**
+ * Where a listing sits relative to the area being searched and every area the
+ * install knows about.
+ *
+ * `outside` only when it is outside all of them. A Sydney Motorsport Park
+ * event found while searching Bathurst is `elsewhere`, not far away: another
+ * configured area will keep it, and calling it "outside every area" makes a
+ * healthy source look broken. See refresh.ts.
+ */
+export type LocationVerdict = 'near' | 'elsewhere' | 'outside';
+
+export function classifyLocation(
+  ev: RawEvent,
+  area: Location,
+  allAreas: Location[],
+  areaRegions: string[] = [],
+): LocationVerdict {
+  if (validateLocation(ev, [area], areaRegions).ok) return 'near';
+  if (allAreas.length > 1 && validateLocation(ev, allAreas, areaRegions).ok) return 'elsewhere';
+  return 'outside';
+}
+
 function escapeRe(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { cleanAddress, cleanDescription, consensusStart, groupStart, validateAddress, validateDates, validateLocation } from '../../src/events/validate.js';
+import { cleanAddress, classifyLocation, cleanDescription, consensusStart, groupStart, validateAddress, validateDates, validateLocation } from '../../src/events/validate.js';
 import { useZone } from './zone.js';
 import type { Location, RawEvent } from '../../src/events/sources/types.js';
 
@@ -65,6 +65,15 @@ test('a venue in the area passes, one on the far side of the country does not', 
 
 test('an event with no coordinates is left for the geocoder to place', () => {
   assert.equal(validateLocation({ sourceId: 'x', title: 'x', startTime: '2026-08-22T00:00:00Z' } as RawEvent, [AREA]).ok, true);
+});
+
+const EASTERN: Location = { lat: -33.8059423, lng: 150.849956, radiusKm: 30, city: 'Eastern Creek, NSW' };
+const SMSP = at(-33.8064, 150.8686);
+
+test('an event from another configured area is elsewhere, not outside every area', () => {
+  assert.equal(classifyLocation(SMSP, AREA, [AREA, EASTERN]), 'elsewhere');
+  assert.equal(classifyLocation(SMSP, EASTERN, [AREA, EASTERN]), 'near');
+  assert.equal(classifyLocation(at(-31.95, 115.86), AREA, [AREA, EASTERN]), 'outside');
 });
 
 test('the date most members agree on wins, not the earliest', (t) => {
