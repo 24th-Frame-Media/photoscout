@@ -422,7 +422,7 @@ export async function runEnrichment(log: TaskLog): Promise<TaskResult> {
             {},
             settings,
           );
-          decisionVerdict = readDecisionVerdict(decRes, decisionJobs);
+          decisionVerdict = readDecisionVerdict(decRes, decisionJobs, input);
           if (decisionJobs.includes('vet') && decisionVerdict.notEvent === undefined) {
             throw new LlmError('decision model omitted is_event answer');
           }

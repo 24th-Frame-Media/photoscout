@@ -358,7 +358,7 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
 
     const vehicleProfile = detectVehicleProfile(chosen.title, bestDescription, venueName, chosen.category);
     const initialSubcategory = classifySubcategory(chosen.category, chosen.title, bestDescription, venueName);
-    const category = refineCategory(chosen.category, initialSubcategory, chosen.title, bestDescription);
+    const category = refineCategory(chosen.category, initialSubcategory, chosen.title, bestDescription, venueName);
     const subcategory = category === chosen.category
       ? initialSubcategory
       : (classifySubcategory(category, chosen.title, bestDescription, venueName) || initialSubcategory);

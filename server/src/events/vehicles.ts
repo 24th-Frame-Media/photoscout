@@ -5,6 +5,8 @@
  * AI enrichment prompts without requiring extra database migrations.
  */
 
+import { isAnimalRaceMeeting } from './animalRacing.js';
+
 export const VEHICLE_TYPES = [
   'Cars',
   'Classic & Muscle',
@@ -86,6 +88,10 @@ export function detectVehicleProfile(
   category = '',
 ): VehicleProfile {
   const text = `${title} ${description} ${venueName}`.slice(0, 2500);
+  // Harness racing, trots and greyhound meetings share "race day" and "racing"
+  // with motorsport; they are not vehicle events. A motor anchor ("Speedway",
+  // "Supercars", "kart") keeps the usual detection.
+  if (isAnimalRaceMeeting(text)) return { vehicles: [], disciplines: [] };
   const catLower = category.trim().toLowerCase();
   const isAutoCategory = catLower === 'motorsport' || catLower === 'cars & bikes';
 

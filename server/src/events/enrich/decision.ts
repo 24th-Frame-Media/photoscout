@@ -10,6 +10,7 @@
  * a decision model vets a listing as not an event, the slower generative call
  * is skipped altogether.
  */
+import { isAnimalRaceMeeting } from '../animalRacing.js';
 import type { DecisionQuestion, DecisionRequest, DecisionResponse } from '../llm/types.js';
 import { ALL_CATEGORIES, GENERAL_CATEGORY } from '../sources/topics.js';
 import { detectVehicleProfile } from '../vehicles.js';
@@ -43,14 +44,14 @@ export const NOT_EVENT_REASONS: Record<string, string> = {
 };
 
 const CATEGORY_CRITERIA: Record<string, string> = {
-  Motorsport: 'Competitive or track driving/riding — racing, track days, drift days, rally, rallysprint, hillclimb, motorkhana, khanacross, speedway, drag/roll racing, karting, motocross, enduro',
+  Motorsport: 'Competitive or track driving/riding in motor vehicles only — racing, track days, drift days, rally, rallysprint, hillclimb, motorkhana, khanacross, speedway, drag/roll racing, karting, motocross, enduro. Never horse, harness or greyhound racing',
   'Cars & bikes': 'Non-competitive car, 4x4, truck, classic, JDM, hot rod, or motorcycle shows, meets, cars & coffee, cruises, swap meets and show & shine',
   'Live music': 'Live bands, concerts, gigs, touring musicians, DJs, choirs, orchestras and music festivals',
   Nightlife: 'Bars, nightclubs, club nights, parties, trivia/quiz nights, karaoke and raves',
   Festivals: 'Street festivals, carnivals, parades, expos, fetes and multi-attraction public festivals',
   Markets: 'Farmers markets, craft fairs, car boot sales, twilight markets and stall markets',
   'Country & agricultural': 'Agricultural shows, rodeos, campdrafts, field days, livestock and equestrian events',
-  Sport: 'Competitive non-motor sports matches, fun runs, marathons, race days, cycling and club sport',
+  Sport: 'Competitive non-motor sports matches, fun runs, marathons, race days (including horse, harness and greyhound racing — saddle races, picnic races, jockey/turf clubs, racecourses, cup meetings), cycling and club sport',
   'Arts & culture': 'Exhibitions, galleries, museums, theatre, comedy, film, workshops, cabaret and performances',
   'Food & drink': 'Food/wine festivals, tastings, wineries, breweries, distilleries, degustations and long lunches',
   Community: 'Charity fundraisers, council/library open days, church events, working bees and club meetings',
@@ -134,7 +135,11 @@ export function buildDecisionQuestions(jobs: EnrichJob[]): Record<string, Decisi
 /**
  * Convert calibrated System One decision answers into PhotoScout's `EnrichVerdict`.
  */
-export function readDecisionVerdict(response: DecisionResponse, jobs: EnrichJob[]): EnrichVerdict {
+export function readDecisionVerdict(
+  response: DecisionResponse,
+  jobs: EnrichJob[],
+  input?: EnrichInput
+): EnrichVerdict {
   const want = new Set(jobs);
   const out: EnrichVerdict = {};
 
@@ -155,7 +160,16 @@ export function readDecisionVerdict(response: DecisionResponse, jobs: EnrichJob[
     const cat = response.answers.category;
     if (cat && cat.type === 'choice') {
       const match = ALL_CATEGORIES.find((c) => c.toLowerCase() === cat.choice.trim().toLowerCase());
-      if (match) out.category = match;
+      if (match) {
+        // The model still says Motorsport for a saddle race now and then; the
+        // text settles it. Same guard as refineCategory and classifyEvent.
+        out.category =
+          (match === 'Motorsport' || match === 'Cars & bikes') &&
+          input &&
+          isAnimalRaceMeeting(`${input.title} ${input.description} ${input.venueName}`)
+            ? 'Sport'
+            : match;
+      }
     }
   }
 

@@ -9,6 +9,8 @@
  * present wins, so put the specific ones before the generic ones.
  */
 
+import { isAnimalRaceMeeting } from './animalRacing.js';
+
 interface SubcategoryDef {
   name: string;
   terms: string[];
@@ -105,7 +107,7 @@ const TREE: Record<string, MainCategoryDef> = {
       { name: 'Match', terms: ['cricket', 'netball', 'basketball', 'hockey', 'lawn bowls', 'bowls club', 'tennis', 'golf'] },
       { name: 'Running', terms: ['parkrun', 'marathon', 'fun run', 'half marathon', 'triathlon', 'athletics', 'cross country'] },
       { name: 'Cycling', terms: ['cycling', 'bike race', 'criterium', 'mtb'] },
-      { name: 'Racing', terms: ['horse racing', 'race day', 'harness racing', 'races', 'greyhound'] },
+      { name: 'Racing', terms: ['horse racing', 'horse race', 'harness racing', 'harness', 'greyhound', 'greyhound racing', 'races', 'race day', 'raceday', 'race meeting', 'racing club', 'turf club', 'jockey club', 'jockey', 'saddle', 'saddle race', 'picnic race', 'picnic races', 'racecourse', 'thoroughbred', 'trots', 'trotting', 'pacing', 'tab meeting', 'tab race day', 'cup day', 'melbourne cup', 'maiden race', 'maiden plate', 'handicap race', 'furlong'] },
     ],
   },
   'Country & agricultural': {
@@ -177,6 +179,13 @@ export function classifySubcategory(category: string, title = '', description = 
   const def = TREE[category];
   if (!def) return '';
   const text = `${title}\n${description}\n${venue}`;
+  // "Race", "races" and "race day" are shared with horse, harness and greyhound
+  // meetings. A motorsport-shaped main category with animal-racing wording and
+  // no vehicle anchor gets no motorsport subcategory at all; refineCategory in
+  // turn moves the event to Sport / Racing.
+  if ((category === 'Motorsport' || category === 'Cars & bikes') && isAnimalRaceMeeting(text)) {
+    return '';
+  }
   for (const sub of def.subcategories) {
     if (sub.terms.some((term) => mentions(text, term))) return sub.name;
   }
@@ -208,8 +217,20 @@ const SUB_TO_MAIN: Record<string, string> = {
   Show: 'Arts & culture',
 };
 
-export function refineCategory(category: string, subcategory: string, title = '', description = ''): string {
-  const text = `${title}\n${description}`;
+export function refineCategory(
+  category: string,
+  subcategory: string,
+  title = '',
+  description = '',
+  venue = ''
+): string {
+  const text = `${title}\n${description}\n${venue}`;
+  // A race meeting of horses, harness horses or greyhounds is Sport, whichever
+  // source or model filed it under Motorsport. The venue matters: "Towac Park
+  // Racecourse" names the animal kind even when the title only says "Race
+  // Meeting". Motor racing keeps its category because it carries a car,
+  // speedway, raceway or circuit anchor. See animalRacing.ts.
+  if (isAnimalRaceMeeting(text)) return 'Sport';
   // A car or bike show is Cars & bikes, whatever a source called it. The
   // wording is specific enough not to catch the Royal Bathurst Show.
   if (/\b(car|bike|motorcycle|motorbike|truck|ute|4wd|4x4|hot rod|classic car)\b[^.\n]{0,50}\b(show|meet|display|concours)\b|\b(show ?(?:and|&|'n'|n) ?shine|cars (?:and|&) coffee|car meet|bike meet|street meet|swap meet)\b/i.test(text)) {

@@ -9,6 +9,8 @@
  * whole set. Custom terms still work exactly as before and are simply appended.
  */
 
+import { isAnimalRaceMeeting } from '../animalRacing.js';
+
 export interface EventTopic {
   key: string;
   label: string;
@@ -29,7 +31,7 @@ export const EVENT_TOPICS: EventTopic[] = [
     key: 'motorsport',
     category: 'Motorsport',
     hints: [
-      'v8', 'supercars', 'sprint', 'supersprint', 'circuit', 'circuit racing', 'grand prix', 'raceway', 'motorsport park',
+      'v8', 'supercars', 'sprint', 'supersprint', 'circuit', 'circuit racing', 'grand prix', 'raceway', 'motorsport park', 'smsp', 'track night',
       'go kart', 'karting', 'superkart', 'burnout', 'skid pan', 'drag racing', 'dragway', 'drag strip', 'roll racing',
       'speedway', 'sprintcar', 'dirt track', 'rally', 'tarmac rally', 'gravel rally', 'rallysprint', 'rallycross',
       'time attack', 'superlap', 'test and tune', 'happy laps', 'drift', 'drifting', 'drift practice', 'matsuri',
@@ -240,7 +242,7 @@ const AUTO_ANCHORS = [
   'ute', 'harley', 'truck', '4x4', '4wd', 'off-road', 'offroad', 'hot rod', 'muscle car', 'jdm', 'cruiz',
   'raceway', 'speedway', 'motorsport', 'kart', 'karting', 'drift', 'drifting', 'matsuri',
   'rally', 'rallysprint', 'targa', 'hillclimb', 'motorkhana', 'khanacross', 'autocross', 'gymkhana',
-  'time attack', 'supersprint', 'track day', 'roll racing', 'motocross', 'enduro', 'supermoto', 'sprintcar',
+  'time attack', 'supersprint', 'track day', 'track night', 'smsp', 'roll racing', 'motocross', 'enduro', 'supermoto', 'sprintcar',
   'circuit', 'dragway', 'drag strip', 'skid pan', 'burnout', 'bathurst 1000',
   'show and shine', "show 'n' shine", 'show & shine', 'cars and coffee', 'swap meet',
 ];
@@ -312,6 +314,11 @@ export function classifyEvent(
 
   const supplied = sourceCategory.trim();
   const validSourceCat = supplied && !USELESS.has(supplied.toLowerCase());
+
+  // A horse, harness or greyhound meeting is Sport before any scoring runs.
+  // "Race", "race day" and "racing" are motorsport hints too, and a saddle
+  // race was landing in Seasonal off "Anzac Day" and in Motorsport off "race".
+  if (isAnimalRaceMeeting(fullText)) return 'Sport';
 
   let best: { category: string; score: number } | null = null;
 

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isAnimalRaceMeeting } from '../animalRacing.js';
 import { ALL_CATEGORIES, GENERAL_CATEGORY } from '../sources/topics.js';
 import { checkWhen, LISTING_STATUSES, type ListingStatus } from './when.js';
 
@@ -275,7 +276,7 @@ const JOB_INSTRUCTIONS: Record<Exclude<EnrichJob, 'extract' | 'dupes'>, string> 
       '  rather than the event, is no evidence either way: judge by the title, time and venue then.',
     ].join(NEWLINE),
   classify:
-    `- category: which of the listed categories fits best. Use "${GENERAL_CATEGORY}" only when none of the others do. "Heritage & machinery" means genuinely old or preserved things — steam, vintage, rail, aviation, historic re-enactment. A show of modern cars, 4x4s or bikes is "Cars & bikes"; competitive driving or riding is "Motorsport".`,
+    `- category: which of the listed categories fits best. Use "${GENERAL_CATEGORY}" only when none of the others do. "Heritage & machinery" means genuinely old or preserved things — steam, vintage, rail, aviation, historic re-enactment. A show of modern cars, 4x4s or bikes is "Cars & bikes"; competitive driving or riding in motor vehicles is "Motorsport". Horse, harness and greyhound racing is "Sport", never "Motorsport": saddle races, picnic races, jockey or turf club meetings, racecourses, race days and cup meetings are animal racing, so is a TAB or bookmaker meeting. "Motorsport" is only for motor vehicles.`,
   /**
    * Naming no subjects is the point.
    *
@@ -462,7 +463,17 @@ export function readVerdict(raw: unknown, jobs: EnrichJob[], input?: EnrichInput
     // Belt and braces over the enum: a model that ignores the grammar, or a
     // future backend that does not enforce it, must not widen the filter.
     const match = ALL_CATEGORIES.find((c) => c.toLowerCase() === obj.category!.toString().trim().toLowerCase());
-    if (match) out.category = match;
+    if (match) {
+      // The same animal-racing guard as the keyword classifier and
+      // refineCategory: a model answering "Motorsport" for a saddle race or a
+      // greyhound meeting cannot put it back there.
+      out.category =
+        (match === 'Motorsport' || match === 'Cars & bikes') &&
+        input &&
+        isAnimalRaceMeeting(`${input.title} ${input.description} ${input.venueName}`)
+          ? 'Sport'
+          : match;
+    }
   }
   if (want.has('describe')) {
     const summary = cleanField(obj.summary, MAX_SUMMARY);
