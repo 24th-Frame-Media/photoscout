@@ -83,15 +83,17 @@ test('the categoriser prompt names animal racing as Sport', () => {
   const category = questions.category;
   assert.equal(category.type, 'choice');
   if (category.type !== 'choice') return;
-  assert.match(category.criteria.Sport, /harness|greyhound/);
-  assert.match(category.criteria.Motorsport, /Never horse, harness or greyhound/);
+  assert.ok(!Array.isArray(category.criteria));
+  if (Array.isArray(category.criteria)) return;
+  assert.match(category.criteria.Sport ?? '', /harness|greyhound/);
+  assert.match(category.criteria.Motorsport ?? '', /Never horse, harness or greyhound/);
 });
 
 test('a model answering Motorsport for an animal meeting is corrected to Sport', () => {
   const response: DecisionResponse = {
     model: 'test',
     answers: {
-      category: { type: 'choice', choice: 'Motorsport' },
+      category: { type: 'choice', choice: 'Motorsport', probabilities: { Motorsport: 1 } },
     },
   };
   assert.equal(readDecisionVerdict(response, ['classify'], input('Anzac Day Soldiers Saddle Race Meeting', '', 'Towac Park Racecourse')).category, 'Sport');
