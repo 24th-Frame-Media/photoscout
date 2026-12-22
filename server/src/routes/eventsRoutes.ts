@@ -228,12 +228,21 @@ export function eventsAndCalendarRouter(db: Db): express.Router {
     if (!userId) return res.status(404).json({ error: 'No such calendar' });
     const starredOnly = req.query.starred === '1';
     const states = userEventStates(db, userId);
+    const rsvpGroups = new Set(
+      (db.handle.prepare("SELECT event_group FROM event_rsvps WHERE user_id = ? AND status IN ('going', 'interested')").all(userId) as { event_group: string }[])
+        .map((r) => r.event_group)
+    );
     const listed = eventList()
-      .filter((ev) => !states.get(ev.group)?.hidden && (!starredOnly || states.get(ev.group)?.starred))
+      .filter((ev) => {
+        const state = states.get(ev.group);
+        if (state?.hidden) return false;
+        if (starredOnly) return state?.starred === true;
+        return state?.starred === true || rsvpGroups.has(ev.group);
+      })
       .map((ev) => ({ ...ev, uid: ev.group }));
     const community = starredOnly ? [] : (db.handle
-      .prepare(`${COMMUNITY_SELECT} WHERE u.banned = 0 AND e.hidden = 0 AND ${STILL_ON} AND e.visibility = 'public' ORDER BY e.start_time, e.id LIMIT 500`)
-      .all('', new Date().toISOString()) as unknown as CommunityRow[])
+      .prepare(`${COMMUNITY_SELECT} WHERE u.banned = 0 AND e.hidden = 0 AND ${STILL_ON} AND (e.visibility = 'public' OR e.owner_id = ?) AND EXISTS (SELECT 1 FROM community_rsvps mr WHERE mr.event_id = e.id AND mr.user_id = ?) ORDER BY e.start_time, e.id LIMIT 500`)
+      .all(userId, new Date().toISOString(), userId, userId) as unknown as CommunityRow[])
       .map((r) => ({ uid: `community:${r.id}`, title: r.title, description: r.description, startTime: r.start_time, endTime: r.end_time, venueName: r.venue_name, address: r.address, url: '', lat: r.lat, lng: r.lng }));
     // The token's owner always sees their own shoots, in the full feed and the
     // shortlist: a shoot is private to them and never appears on anyone else's.
@@ -248,8 +257,10 @@ export function eventsAndCalendarRouter(db: Db): express.Router {
     res.set('Content-Type', 'text/calendar; charset=utf-8');
     res.set('Cache-Control', 'private, max-age=300');
     res.send(buildIcs(all, {
-      name: starredOnly ? 'PhotoScout - shortlist' : 'PhotoScout events and shoots',
-      description: `${all.length} events and shoots from PhotoScout`,
+      name: starredOnly ? 'PhotoScout - shortlist' : 'PhotoScout - your selections',
+      description: starredOnly
+        ? `${all.length} shortlisted events and shoots from PhotoScout`
+        : `${all.length} of your selected events and shoots from PhotoScout`,
     }));
   });
 

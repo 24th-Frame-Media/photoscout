@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { Calendar, UiIcon } from './UiIcon.js';
 
 /**
- * The secret link a calendar app subscribes to: your events and shoots.
+ * The secret link a calendar app subscribes to: your selected events and shoots.
  * Only a hash is kept, so the link is shown once, when it is made; making
  * another replaces the old one. Settings shows it in full; compact is for the
  * calendar page, where it sits under the controls.
@@ -38,7 +38,7 @@ export default function CalendarLink({ compact = false }: { compact?: boolean })
     <section className={`calendarlink${compact ? ' mt-12' : ''}`}>
       <h2><UiIcon icon={Calendar} size={18} /> Calendar link</h2>
       <p className="hint">
-        Subscribe from Google Calendar, Apple Calendar or Outlook to see your events and shoots.
+        Subscribe from Google Calendar, Apple Calendar or Outlook to see your selected events and shoots.
         The feed is private to you: keep the link to yourself, since anyone with it can read it.
       </p>
       {url && (

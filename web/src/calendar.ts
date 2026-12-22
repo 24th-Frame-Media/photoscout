@@ -15,16 +15,16 @@ export type CalendarStatus = EventStatus | 'shoot';
 export type CalendarFilter = 'going' | 'shortlisted' | 'interested' | 'shoots';
 
 /**
- * Does a row pass the status filter? No selected statuses shows everything,
- * plain events included. A selection is ORed: a row shows when its own status
- * (or "shoots" for a shoot) is in the set, and a plain event never matches a
- * non-empty set.
+ * Does a row pass the status filter? No selected statuses matches nothing.
+ * A selection is ORed: a row shows when its own status (or "shoots" for a
+ * shoot) is in the set, and a plain event never matches because there is no
+ * "normal" filter.
  */
 export function matchesFilter(
   item: Pick<CalendarItem, 'kind' | 'status'>,
   filters: ReadonlySet<CalendarFilter>,
 ): boolean {
-  if (filters.size === 0) return true;
+  if (filters.size === 0) return false;
   if (item.kind === 'shoot') return filters.has('shoots');
   return filters.has(item.status as CalendarFilter);
 }
@@ -129,6 +129,11 @@ export function groupCalendarByDay(items: CalendarItem[]): Map<string, CalendarI
     else map.set(key, [item]);
   }
   return map;
+}
+
+/** Whether a row starts on the local day `todayKey` or later; ongoing multi-day rows with a past start do not. */
+export function startsTodayOrLater(item: Pick<CalendarItem, 'startTime'>, todayKey: string): boolean {
+  return dayKey(new Date(item.startTime)) >= todayKey;
 }
 
 /** The order month cells give their three chips: the rows the user acted on first. */

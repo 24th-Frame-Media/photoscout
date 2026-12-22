@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import type { EventItem, Shoot } from '../src/api.js';
 import {
   calendarColour, CALENDAR_COLOURS, eventStatus, groupCalendarByDay, matchesFilter, mergeCalendar, monthPriority, monthSort,
-  sortCalendar, statusLabel, type CalendarFilter, type CalendarItem,
+  sortCalendar, startsTodayOrLater, statusLabel, type CalendarFilter, type CalendarItem,
 } from '../src/calendar.js';
-import { categoryColour } from '../src/events.js';
+import { categoryColour, dayKey } from '../src/events.js';
 
 const at = (day: number, hour = 10) => new Date(2030, 0, day, hour).toISOString();
 
@@ -122,8 +122,8 @@ const mixed = () => mergeCalendar(
 const shown = (filters: CalendarFilter[]) =>
   ids(mixed().filter((item) => matchesFilter(item, new Set(filters))));
 
-test('matchesFilter: an empty set matches everything, plain events included', () => {
-  assert.deepEqual(shown([]), ['normal', 'going', 'shortlisted', 'interested', 's1']);
+test('matchesFilter: an empty set matches nothing', () => {
+  assert.deepEqual(shown([]), []);
 });
 
 test('matchesFilter: {shoots} matches only a shoot', () => {
@@ -134,14 +134,27 @@ test('matchesFilter: {going, shoots} matches going events and shoots only', () =
   assert.deepEqual(shown(['going', 'shoots']), ['going', 's1']);
 });
 
-test('matchesFilter: any non-empty set excludes a normal event', () => {
+test('matchesFilter: any selected key excludes a normal event, and all four still exclude it', () => {
   const filters: CalendarFilter[] = ['going', 'shortlisted', 'interested', 'shoots'];
   for (const key of filters) {
     assert.ok(!shown([key]).includes('normal'), `normal is hidden when ${key} is selected`);
-    assert.deepEqual(shown(filters).filter((id) => id === 'normal'), [], 'normal is hidden when all statuses are selected');
   }
+  assert.deepEqual(shown(filters), ['going', 'shortlisted', 'interested', 's1'], 'all four selections exclude normal');
 });
 
 test('matchesFilter: {interested} matches interested events', () => {
   assert.deepEqual(shown(['interested']), ['interested']);
+});
+
+test('startsTodayOrLater: past start days are dropped, today and future start days kept', () => {
+  const todayKey = dayKey(new Date(2030, 0, 15, 12));
+  const item = (startTime: string) => ({ startTime });
+  assert.equal(startsTodayOrLater(item(new Date(2030, 0, 14, 23, 59).toISOString()), todayKey), false);
+  assert.equal(startsTodayOrLater(item(new Date(2030, 0, 15, 0, 0).toISOString()), todayKey), true);
+  assert.equal(startsTodayOrLater(item(new Date(2030, 0, 16, 0, 0).toISOString()), todayKey), true);
+  assert.equal(
+    startsTodayOrLater(item(new Date(2030, 0, 14, 9, 0).toISOString()), todayKey),
+    false,
+    'an ongoing multi-day event with a past start is judged by its start day',
+  );
 });

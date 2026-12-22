@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import type { Shoot, ShootInput, ShootStatus, User } from '../api.js';
 import {
-  calendarColour, groupCalendarByDay, matchesFilter, mergeCalendar, monthSort, sortCalendar, statusLabel, type CalendarItem,
+  calendarColour, groupCalendarByDay, matchesFilter, mergeCalendar, monthSort, sortCalendar, startsTodayOrLater, statusLabel, type CalendarItem,
 } from '../calendar.js';
 import { categoriesOf, dayKey, decodeEntities, isOver } from '../events.js';
 import { useEvents } from '../useEvents.js';
@@ -106,9 +106,9 @@ export default function Calendar({ user }: { user: User | null }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [category, setCategory] = useState('');
-  // No ticked status is the "All" state: everything, plain events included.
-  const [filters, setFilters] = useState<Set<FilterKey>>(() => new Set());
-  const allFilters = filters.size === 0;
+  // All four statuses are ticked by default: the calendar is the user's own selections.
+  const [filters, setFilters] = useState<Set<FilterKey>>(() => new Set(FILTERS.map((f) => f.key)));
+  const allFilters = FILTERS.every((f) => filters.has(f.key));
   const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [shootDialog, setShootDialog] = useState<{
     initial: Partial<Shoot>;
@@ -156,15 +156,21 @@ export default function Calendar({ user }: { user: User | null }) {
   const { shoots, error: shootsError, create, update, remove } = useShoots(user, range);
 
   const all = events ?? [];
-  const allItems = useMemo(() => mergeCalendar(all.filter((ev) => !ev.hidden), shoots), [events, shoots]);
-  const categories = useMemo(() => categoriesOf(all.filter((e) => !e.hidden)), [events]);
+  const todayKey = dayKey(new Date());
+  const allItems = useMemo(() => {
+    const merged = mergeCalendar(all.filter((ev) => !ev.hidden), shoots);
+    return merged.filter((item) => item.kind !== 'event' || startsTodayOrLater(item, todayKey));
+  }, [events, shoots, todayKey]);
+  const categories = useMemo(() => {
+    const selected = allItems.filter((item) => matchesFilter(item, filters));
+    return categoriesOf(selected.flatMap((item) => (item.event ? [item.event] : [])));
+  }, [allItems, filters]);
 
   const shown = useMemo(() => {
     const list = allItems.filter((item) => {
       if (category) {
         if (item.kind !== 'event' || item.event?.category !== category) return false;
       }
-      // An empty set is the unfiltered calendar: plain events included.
       return matchesFilter(item, filters);
     });
     return sortCalendar(list);
@@ -180,15 +186,15 @@ export default function Calendar({ user }: { user: User | null }) {
   };
 
   const byDay = useMemo(() => groupCalendarByDay(shown), [shown]);
-  const todayKey = dayKey(new Date());
 
   // What is not over yet, which keeps today's all-day events on the list for the whole of today rather than dropping them at 1am.
   const agendaDays = useMemo(() => {
     const now = Date.now();
     return [...byDay.keys()].sort()
+      .filter((key) => key >= todayKey)
       .map((key) => ({ key, date: new Date(`${key}T12:00:00`), items: byDay.get(key)!.filter((item) => !isPast(item, now)) }))
       .filter((d) => d.items.length > 0);
-  }, [byDay]);
+  }, [byDay, todayKey]);
 
   const selectedItems = selected ? byDay.get(selected) ?? [] : [];
   const openEvent = open ? all.find((e) => e.group === open) : undefined;
@@ -259,7 +265,7 @@ export default function Calendar({ user }: { user: User | null }) {
             <input
               type="checkbox"
               checked={allFilters}
-              onChange={() => setFilters(new Set())}
+              onChange={() => setFilters(new Set(FILTERS.map((f) => f.key)))}
             />
             <span>All</span>
           </label>
