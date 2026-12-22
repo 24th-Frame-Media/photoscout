@@ -26,8 +26,11 @@ import {
  * only usable if it is written down.
  */
 
-const db = new DatabaseSync(path.join(ensureDataDir(), 'crawler.db'));
+export const db = new DatabaseSync(path.join(ensureDataDir(), 'crawler.db'));
 db.exec('PRAGMA journal_mode = WAL');
+// WAL with NORMAL skips the per-commit fsync; safe against corruption, and
+// keeps a row-by-row write burst from blocking the process on slow disks.
+db.exec('PRAGMA synchronous = NORMAL');
 db.exec('PRAGMA busy_timeout = 5000');
 
 db.exec(`
@@ -166,6 +169,19 @@ addColumn('parent', 'TEXT');
 db.exec('CREATE INDEX IF NOT EXISTS idx_pages_due ON pages(next_due)');
 
 const now = (): string => new Date().toISOString();
+
+/** Run a synchronous write burst in one transaction so it commits once. */
+function inTransaction<T>(fn: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
 
 // --- the frontier -----------------------------------------------------------
 
@@ -516,19 +532,21 @@ export function pinSeeds(urls: string[]): { added: number; removed: number } {
   const have = new Set(listSeeds());
   let added = 0;
   let removed = 0;
-  for (const url of have) {
-    if (want.has(url)) continue;
-    db.prepare('DELETE FROM seeds WHERE url = ?').run(url);
-    removed++;
-  }
-  for (const url of want) {
-    if (have.has(url)) continue;
-    db.prepare('INSERT OR IGNORE INTO seeds (url, added_at) VALUES (?, ?)').run(url, now());
-    offer(url, 0, PINNED_SCORE);
-    db.prepare("UPDATE pages SET state = 'queued', depth = 0, score = MAX(score, ?) WHERE url = ?")
-      .run(PINNED_SCORE, url);
-    added++;
-  }
+  inTransaction(() => {
+    for (const url of have) {
+      if (want.has(url)) continue;
+      db.prepare('DELETE FROM seeds WHERE url = ?').run(url);
+      removed++;
+    }
+    for (const url of want) {
+      if (have.has(url)) continue;
+      db.prepare('INSERT OR IGNORE INTO seeds (url, added_at) VALUES (?, ?)').run(url, now());
+      offer(url, 0, PINNED_SCORE);
+      db.prepare("UPDATE pages SET state = 'queued', depth = 0, score = MAX(score, ?) WHERE url = ?")
+        .run(PINNED_SCORE, url);
+      added++;
+    }
+  });
   return { added, removed };
 }
 
@@ -542,18 +560,20 @@ export function pinSeeds(urls: string[]): { added: number; removed: number } {
 export function requeueSeeds(olderThanHours: number): number {
   const cutoff = new Date(Date.now() - olderThanHours * 3600_000).toISOString();
   let n = 0;
-  for (const url of listSeeds()) {
-    if (offer(url, 0, PINNED_SCORE)) {
-      n++;
-      continue;
+  inTransaction(() => {
+    for (const url of listSeeds()) {
+      if (offer(url, 0, PINNED_SCORE)) {
+        n++;
+        continue;
+      }
+      n += db
+        .prepare(
+          `UPDATE pages SET state = 'queued', depth = 0, score = MAX(score, ?)
+            WHERE url = ? AND state != 'queued' AND (fetched_at IS NULL OR fetched_at < ?)`
+        )
+        .run(PINNED_SCORE, url, cutoff).changes as number;
     }
-    n += db
-      .prepare(
-        `UPDATE pages SET state = 'queued', depth = 0, score = MAX(score, ?)
-          WHERE url = ? AND state != 'queued' AND (fetched_at IS NULL OR fetched_at < ?)`
-      )
-      .run(PINNED_SCORE, url, cutoff).changes as number;
-  }
+  });
   return n;
 }
 
@@ -775,36 +795,38 @@ interface VerdictRow {
  */
 export function applyVerdicts(list: Verdict[]): number {
   let known = 0;
-  for (const v of list) {
-    // As the frontier spells it: social links keep a trailing slash that normalizeUrl drops.
-    const normal = normalizeUrl(v.foundOn) ?? v.foundOn;
-    let url = v.foundOn;
-    let row: VerdictRow | undefined;
-    for (const candidate of [v.foundOn, normal, `${normal}/`]) {
-      row = db
-        .prepare('SELECT good, bad, verdict_at, yield, empty_reads, fetched_at, parent FROM pages WHERE url = ?')
-        .get(candidate) as VerdictRow | undefined;
-      if (row) {
-        url = candidate;
-        break;
+  inTransaction(() => {
+    for (const v of list) {
+      // As the frontier spells it: social links keep a trailing slash that normalizeUrl drops.
+      const normal = normalizeUrl(v.foundOn) ?? v.foundOn;
+      let url = v.foundOn;
+      let row: VerdictRow | undefined;
+      for (const candidate of [v.foundOn, normal, `${normal}/`]) {
+        row = db
+          .prepare('SELECT good, bad, verdict_at, yield, empty_reads, fetched_at, parent FROM pages WHERE url = ?')
+          .get(candidate) as VerdictRow | undefined;
+        if (row) {
+          url = candidate;
+          break;
+        }
       }
-    }
-    if (!row) continue;
-    known++;
-    const good = Math.max(0, Number(v.good) || 0);
-    const bad = Math.max(0, Number(v.bad) || 0);
-    const stale = !row.verdict_at || Date.now() - Date.parse(row.verdict_at) > VERDICT_STALE_MS;
-    const newGood = Math.max(0, good - (stale ? 0 : row.good));
-    const newBad = Math.max(0, bad - (stale ? 0 : row.bad));
-    db.prepare('UPDATE pages SET good = ?, bad = ?, verdict_at = ? WHERE url = ?').run(good, bad, now(), url);
-    if (newGood === 0 && newBad === 0) continue;
+      if (!row) continue;
+      known++;
+      const good = Math.max(0, Number(v.good) || 0);
+      const bad = Math.max(0, Number(v.bad) || 0);
+      const stale = !row.verdict_at || Date.now() - Date.parse(row.verdict_at) > VERDICT_STALE_MS;
+      const newGood = Math.max(0, good - (stale ? 0 : row.good));
+      const newBad = Math.max(0, bad - (stale ? 0 : row.bad));
+      db.prepare('UPDATE pages SET good = ?, bad = ?, verdict_at = ? WHERE url = ?').run(good, bad, now(), url);
+      if (newGood === 0 && newBad === 0) continue;
 
-    const kind = pageKind(url, isSeed(url));
-    if (row.fetched_at) {
-      settle(url, kind, afterVerdict({ yield: row.yield, emptyReads: row.empty_reads }, newGood, newBad), Date.parse(row.fetched_at));
+      const kind = pageKind(url, isSeed(url));
+      if (row.fetched_at) {
+        settle(url, kind, afterVerdict({ yield: row.yield, emptyReads: row.empty_reads }, newGood, newBad), Date.parse(row.fetched_at));
+      }
+      if (kind === 'oneshot' && row.parent) creditParent(row.parent, (p) => afterVerdict(p, newGood, newBad));
     }
-    if (kind === 'oneshot' && row.parent) creditParent(row.parent, (p) => afterVerdict(p, newGood, newBad));
-  }
+  });
   return known;
 }
 

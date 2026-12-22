@@ -411,7 +411,12 @@ function addColumnIfMissing(handle: DatabaseSync, table: string, column: string,
 
 export function createDb(filePath: string = path.join(dataDir, 'photoscout.db')): Db {
   const handle = new DatabaseSync(filePath, { timeout: 5000 });
-  if (filePath !== ':memory:') handle.exec('PRAGMA journal_mode = WAL');
+  if (filePath !== ':memory:') {
+    handle.exec('PRAGMA journal_mode = WAL');
+    // WAL with NORMAL skips the per-commit fsync; safe against corruption, and
+    // avoids blocking the event loop on slow disks.
+    handle.exec('PRAGMA synchronous = NORMAL');
+  }
   handle.exec(SCHEMA);
   addColumnIfMissing(handle, 'users', 'bio', "bio TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(handle, 'users', 'instagram', "instagram TEXT NOT NULL DEFAULT ''");

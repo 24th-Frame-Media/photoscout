@@ -205,6 +205,7 @@ function readAreas(db: Db): readonly PluginArea[] {
 function openPluginDb(file: string): DatabaseSync {
   const db = new DatabaseSync(file, { timeout: 5000 });
   db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA synchronous = NORMAL');
   return db;
 }
 

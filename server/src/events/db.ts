@@ -30,6 +30,10 @@ export const db = new DatabaseSync(path.join(dataDir, 'event-scout.db'), { timeo
 // Set as it opens: switching to WAL below takes a lock too, and the parallel
 // test processes failed on it with "database is locked" before this waited.
 db.exec('PRAGMA journal_mode = WAL');
+// WAL with NORMAL skips the per-commit fsync; a crash can drop the last
+// transaction but never corrupt the database, and a full fsync per row stalls
+// the event loop on slow disks.
+db.exec('PRAGMA synchronous = NORMAL');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS events (

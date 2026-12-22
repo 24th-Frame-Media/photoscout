@@ -307,7 +307,7 @@ export async function refreshAll(options: RefreshOptions = {}): Promise<SourceSt
               kept.push({ ...ev, startTime: dates.startTime, endTime: dates.endTime ?? undefined });
             }
             const stmt = upsertStmt();
-            for (const ev of kept) insertRaw(stmt, adapter.name, ev, now, localRegion());
+            insertRawMany(stmt, adapter.name, kept, now, localRegion());
             total += kept.length;
             progress.found += kept.length;
             const area = locations.length > 1 ? ` in ${loc.city}` : '';
@@ -946,6 +946,21 @@ function insertRaw(
   );
 }
 
+/** Bulk insert in one transaction: one commit instead of a sync per row. Synchronous loop, so no interleaving. */
+function insertRawMany(
+  stmt: ReturnType<typeof upsertStmt>, source: string, evs: readonly RawEvent[], now: string, region: string
+): void {
+  if (evs.length === 0) return;
+  db.exec('BEGIN');
+  try {
+    for (const ev of evs) insertRaw(stmt, source, ev, now, region);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 /**
  * Re-run the classifier over everything already stored.
  *
@@ -1044,7 +1059,7 @@ export async function ingestPluginEvents(
   const now = new Date().toISOString();
   const region = localRegion();
   const stmt = upsertStmt();
-  for (const ev of kept) insertRaw(stmt, sourceName, ev, now, region);
+  insertRawMany(stmt, sourceName, kept, now, region);
 
   if (kept.length > 0 && locations.length > 0) {
     const unplaced = db
