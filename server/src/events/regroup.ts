@@ -16,11 +16,26 @@ import { joinedPairs } from './enrich/dupeStore.js';
 export function recomputeDedupeGroups(): void {
   const rows = db
     // The model's name where it gave one: a caption for a title matches nothing.
-    .prepare("SELECT id, COALESCE(NULLIF(llm_title, ''), title) AS title, start_time AS startTime, end_time AS endTime, lat, lng, venue_name AS venueName, date_only AS dateOnly, url AS url, address AS address FROM events ORDER BY start_time ASC, id ASC")
-    .all() as unknown as DedupeInput[];
+    .prepare("SELECT id, COALESCE(NULLIF(llm_title, ''), title) AS title, start_time AS startTime, end_time AS endTime, lat, lng, venue_name AS venueName, date_only AS dateOnly, url AS url, address AS address, dedupe_group AS dedupeGroup FROM events WHERE archived = 0")
+    .all() as unknown as (DedupeInput & { dedupeGroup: string | null })[];
   const groups = joinGroups(assignDedupeGroups(rows), modelPairs());
+  const current = new Map(rows.map((row) => [row.id, row.dedupeGroup ?? '']));
+  const changed: [number, string][] = [];
+  for (const [id, group] of groups) {
+    if (current.get(id) !== group) changed.push([id, group]);
+  }
+  if (changed.length === 0) return;
   const update = db.prepare('UPDATE events SET dedupe_group = ? WHERE id = ?');
-  for (const [id, group] of groups) update.run(group, id);
+  // One transaction for the whole rewrite: an autocommit per row takes longer
+  // than the grouping itself on the live table.
+  db.exec('BEGIN');
+  try {
+    for (const [id, group] of changed) update.run(group, id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 /** The model's yes answers, as row ids, for the listings still here and not grouped by hand. */

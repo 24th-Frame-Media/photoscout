@@ -6,10 +6,10 @@ import { localityOf, regionOf } from './regions.js';
 import { flyerHref } from './flyers.js';
 import { storedPath } from './flyerStore.js';
 import { countriesOfAreas, hubsFromSettings, placeEvents, regionsOfAreas } from './places.js';
-import { cachedGeocode } from './geocode.js';
+import { cachedGeocode, type GeocodeResult } from './geocode.js';
 import { AREA_SLACK, haversineKm } from './shared/geo.js';
 import { cullReason, localSites, siteOf, vetting } from './cull.js';
-import { anchorQueries, coordsDisagree, isPlace, pickAnchor, pickAreaHit, statedOf } from './locate.js';
+import { anchorQueries, coordsDisagree, isPlace, pickAnchor, pickAreaHit } from './locate.js';
 import { vettingOn } from './enrich/pipeline.js';
 import { chooseFields, EditError, orderMembers, parseEditPatch } from './merge.js';
 import type { EditableField } from './merge.js';
@@ -209,12 +209,60 @@ function modelJoin(
  * seven addresses, and the deduper, rightly, keeps listings on different days
  * apart. This is the key that says they are one thing happening repeatedly.
  */
+const SERIES_CACHE_LIMIT = 10000;
+const seriesKeyCache = new Map<string, string>();
+
 function seriesKey(title: string, place: string): string {
-  return crypto
+  const cacheKey = `${title.length}:${title}${place}`;
+  const hit = seriesKeyCache.get(cacheKey);
+  if (hit !== undefined) return hit;
+  const value = crypto
     .createHash('sha1')
     .update(`${normalizeTitle(title)}|${normalizeTitle(place)}`)
     .digest('hex')
     .slice(0, 16);
+  if (seriesKeyCache.size >= SERIES_CACHE_LIMIT) {
+    const oldest = seriesKeyCache.keys().next().value;
+    if (oldest !== undefined) seriesKeyCache.delete(oldest);
+  }
+  seriesKeyCache.set(cacheKey, value);
+  return value;
+}
+
+function cachedGeocodeIn(query: string, cache: Map<string, GeocodeResult[] | null>): GeocodeResult[] | null {
+  const hit = cache.get(query);
+  if (hit !== undefined) return hit;
+  const result = cachedGeocode(query);
+  cache.set(query, result);
+  return result;
+}
+
+function cachedRegionOf(text: string, cache: Map<string, string>): string {
+  const hit = cache.get(text);
+  if (hit !== undefined) return hit;
+  const result = regionOf(text);
+  cache.set(text, result);
+  return result;
+}
+
+function cachedLocalityOf(text: string, cache: Map<string, string>): string {
+  const hit = cache.get(text);
+  if (hit !== undefined) return hit;
+  const result = localityOf(text);
+  cache.set(text, result);
+  return result;
+}
+
+function statedOfIn(
+  venueName: string,
+  address: string,
+  regionCache: Map<string, string>,
+  localityCache: Map<string, string>
+): { region: string; locality: string } {
+  return {
+    region: cachedRegionOf(address, regionCache) || cachedRegionOf(venueName, regionCache),
+    locality: cachedLocalityOf(address, localityCache),
+  };
 }
 
 /**
@@ -283,6 +331,10 @@ export function compareStartTime(
 
 function computeMergedEvents(archived: boolean): MergedEvent[] {
   const opts = { archived };
+  const geocodeCache = new Map<string, GeocodeResult[] | null>();
+  const regionCache = new Map<string, string>();
+  const localityCache = new Map<string, string>();
+  const settings = getSettings();
   const rows = db
     .prepare(
       `SELECT e.*,
@@ -469,21 +521,24 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
 
   // After the past ones are gone, so that a town is offered on the strength of
   // the events still to come rather than of last month's.
-  const settings = getSettings();
-  const positionOf = (name: string): { lat: number; lng: number } | null => pickAreaHit(cachedGeocode(name) ?? [], '');
+  const positionOf = (name: string): { lat: number; lng: number } | null =>
+    pickAreaHit(cachedGeocodeIn(name, geocodeCache) ?? [], '');
   // A position that contradicts the town the listing names is not believed:
   // events placed before locate.ts existed sit on a street in the area that
   // happens to share a far town's name. See coordsDisagree.
   const hubs = hubsFromSettings(settings, positionOf);
   const areaNames = [settings.city ?? '', ...(settings.eventAreas ?? []).map((a) => a.name)].filter(Boolean);
-  const countries = countriesOfAreas([
-    { name: settings.city ?? '', lat: settings.lat, lng: settings.lng },
-    ...(settings.eventAreas ?? []),
-  ].filter((a) => a.name));
+  const countries = countriesOfAreas(
+    [
+      { name: settings.city ?? '', lat: settings.lat, lng: settings.lng },
+      ...(settings.eventAreas ?? []),
+    ].filter((a) => a.name),
+    (name) => cachedGeocodeIn(name, geocodeCache)
+  );
   for (const ev of live) {
     if (ev.lat == null || ev.lng == null) continue;
-    const stated = statedOf(ev.venueName, ev.address);
-    const hits = anchorQueries(stated).flatMap((q) => cachedGeocode(q) ?? []);
+    const stated = statedOfIn(ev.venueName, ev.address, regionCache, localityCache);
+    const hits = anchorQueries(stated).flatMap((q) => cachedGeocodeIn(q, geocodeCache) ?? []);
     const anchor = pickAnchor(hits, { region: stated.region, areas: hubs, slack: AREA_SLACK, countries });
     // Dropped, never replaced. A town's own pin is the wrong place to put an
     // event, and the cached answer for a bare town name is what put Penrith
@@ -494,8 +549,19 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
     }
   }
   const areaRegions = regionsOfAreas(areaNames);
-  const regionOfEvent = (ev: MergedEvent): string => regionOf(ev.address) || regionOf(ev.venueName);
-  placeEvents(live.map((ev) => ({ ...ev, region: regionOfEvent(ev) })), hubs).forEach(({ place, area, badCoords }, i) => {
+  const liveRegions = live.map(
+    (ev) => cachedRegionOf(ev.address, regionCache) || cachedRegionOf(ev.venueName, regionCache)
+  );
+  placeEvents(
+    live.map((ev, i) => ({
+      locality: ev.locality,
+      address: ev.address,
+      lat: ev.lat,
+      lng: ev.lng,
+      region: liveRegions[i],
+    })),
+    hubs
+  ).forEach(({ place, area, badCoords }, i) => {
     live[i].place = place;
     live[i].area = area;
     // A position from the wrong state — a Bolton Street in Bathurst for one
@@ -509,17 +575,20 @@ function computeMergedEvents(archived: boolean): MergedEvent[] {
   // whatever its coordinates say. A town looked up by name counts only where
   // it is in the region the address states, for the same reason as above.
   const local = localSites(
-    live.map((ev) => ({
+    live.map((ev, i) => ({
       url: ev.sources[0]?.url,
       area: ev.area,
-      elsewhere: !ev.area && (ev.lat != null || Boolean(ev.locality) || Boolean(regionOfEvent(ev))),
+      elsewhere: !ev.area && (ev.lat != null || Boolean(ev.locality) || Boolean(liveRegions[i])),
     }))
   );
-  for (const ev of live) {
-    const region = regionOfEvent(ev);
+  for (let i = 0; i < live.length; i++) {
+    const ev = live[i];
+    const region = liveRegions[i];
     const localSite = local.has(siteOf(ev.sources[0]?.url));
     ev.culled = cullReason({ ...ev, region, localSite }, hubs, { ...settings, areaRegions }, (name) =>
-      (cachedGeocode(name) ?? []).filter((hit) => !region || !regionOf(hit.displayName) || regionOf(hit.displayName) === region)
+      (cachedGeocodeIn(name, geocodeCache) ?? []).filter(
+        (hit) => !region || !regionOf(hit.displayName) || regionOf(hit.displayName) === region
+      )
     );
   }
 

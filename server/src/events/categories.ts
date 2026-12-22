@@ -9,7 +9,8 @@
  * present wins, so put the specific ones before the generic ones.
  */
 
-import { isAnimalRaceMeeting } from './animalRacing.js';
+import { isAnimalRaceMeeting, isAnimalRaceMeetingIn } from './animalRacing.js';
+import { compileTerms, indexText, mentionsIn, type CompiledTerm } from './textMatch.js';
 
 interface SubcategoryDef {
   name: string;
@@ -168,26 +169,35 @@ export const CATEGORY_TREE: Record<string, string[]> = Object.fromEntries(
   Object.entries(TREE).map(([main, def]) => [main, def.subcategories.map((s) => s.name)])
 );
 
-/** Whole-word/phrase match, so "art" does not fire inside "Bathurst". */
-function mentions(haystack: string, term: string): boolean {
-  const escaped = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(haystack);
+interface CompiledSubcategory {
+  name: string;
+  terms: CompiledTerm[];
 }
+
+/** Terms compiled once, so a classifier pass never rebuilds a matcher per row. */
+const COMPILED_TREE: Record<string, CompiledSubcategory[]> = Object.fromEntries(
+  Object.entries(TREE).map(([main, def]) => [
+    main,
+    def.subcategories.map((sub) => ({ name: sub.name, terms: compileTerms(sub.terms) })),
+  ])
+);
 
 /** The subcategory for one event, or '' when nothing more specific fits. */
 export function classifySubcategory(category: string, title = '', description = '', venue = ''): string {
-  const def = TREE[category];
+  const def = COMPILED_TREE[category];
   if (!def) return '';
-  const text = `${title}\n${description}\n${venue}`;
+  const index = indexText(`${title}\n${description}\n${venue}`);
   // "Race", "races" and "race day" are shared with horse, harness and greyhound
   // meetings. A motorsport-shaped main category with animal-racing wording and
   // no vehicle anchor gets no motorsport subcategory at all; refineCategory in
   // turn moves the event to Sport / Racing.
-  if ((category === 'Motorsport' || category === 'Cars & bikes') && isAnimalRaceMeeting(text)) {
+  if ((category === 'Motorsport' || category === 'Cars & bikes') && isAnimalRaceMeetingIn(index)) {
     return '';
   }
-  for (const sub of def.subcategories) {
-    if (sub.terms.some((term) => mentions(text, term))) return sub.name;
+  for (const sub of def) {
+    for (const term of sub.terms) {
+      if (mentionsIn(index, term)) return sub.name;
+    }
   }
   return '';
 }

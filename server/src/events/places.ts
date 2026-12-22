@@ -108,9 +108,15 @@ export interface Placed {
 const NOWHERE: Placed = { place: ELSEWHERE, area: ELSEWHERE };
 const inArea = (name: string): Placed => ({ place: name, area: name });
 
+const WORDS_CACHE_LIMIT = 10000;
+const wordsCache = new Map<string, string[]>();
+const keyCache = new Map<string, string>();
+
 /** Lowercase, unaccented, punctuation-free words: the comparable form of a name. */
 function words(text: string): string[] {
-  return text
+  const hit = wordsCache.get(text);
+  if (hit) return hit;
+  const result = text
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -118,9 +124,25 @@ function words(text: string): string[] {
     .trim()
     .split(' ')
     .filter(Boolean);
+  if (wordsCache.size >= WORDS_CACHE_LIMIT) {
+    const oldest = wordsCache.keys().next().value;
+    if (oldest !== undefined) wordsCache.delete(oldest);
+  }
+  wordsCache.set(text, result);
+  return result;
 }
 
-const key = (text: string): string => words(text).join(' ');
+function key(text: string): string {
+  const hit = keyCache.get(text);
+  if (hit !== undefined) return hit;
+  const result = words(text).join(' ');
+  if (keyCache.size >= WORDS_CACHE_LIMIT) {
+    const oldest = keyCache.keys().next().value;
+    if (oldest !== undefined) keyCache.delete(oldest);
+  }
+  keyCache.set(text, result);
+  return result;
+}
 
 /** Whether `needle` appears in `haystack` as a whole run of words. */
 function containsWords(haystack: string[], needle: string[]): boolean {
@@ -165,9 +187,13 @@ export function hubsFromSettings(
   positionOf: (name: string) => { lat: number; lng: number } | null = () => null
 ): Hub[] {
   const hubs: Hub[] = [];
+  const seen = new Set<string>();
   const add = (name: string, lat: number | null, lng: number | null, radiusKm: number): void => {
     const label = displayName(name);
-    if (!label || hubs.some((h) => key(h.name) === key(label))) return;
+    if (!label) return;
+    const labelKey = key(label);
+    if (seen.has(labelKey)) return;
+    seen.add(labelKey);
     const region = regionOf(name);
     hubs.push({ name: label, lat, lng, radiusKm: radiusKm > 0 ? radiusKm : 25, ...(region ? { region } : {}) });
   };
@@ -215,6 +241,9 @@ export function hubsFromSettings(
  */
 export function placeEvents(events: Placeable[], hubs: Hub[], ownBucketMin = OWN_BUCKET_MIN): Placed[] {
   const positioned = hubs.filter((h) => h.lat != null && h.lng != null);
+  const hubKeys = hubs.map((h) => key(h.name));
+  const hubWordList = hubs.map((h) => words(h.name));
+  const eventKeys = events.map((ev) => key(ev.locality));
 
   // The nearest town an event's own coordinates put it in, if any is close
   // enough to have been worth the drive.
@@ -248,15 +277,21 @@ export function placeEvents(events: Placeable[], hubs: Hub[], ownBucketMin = OWN
   const badCoords = events.map((_, i) => Boolean(anyTown[i]) && !byCoords[i]);
 
   const byLocality = new Map<string, number[]>();
-  events.forEach((ev, i) => {
-    const k = key(ev.locality);
-    if (!k) return;
+  for (let i = 0; i < eventKeys.length; i++) {
+    const k = eventKeys[i];
+    if (!k) continue;
     const list = byLocality.get(k);
     if (list) list.push(i);
     else byLocality.set(k, [i]);
-  });
+  }
 
-  const byName = new Map(hubs.map((h) => [key(h.name), h.name]));
+  const byName = new Map<string, string>();
+  const hubByKey = new Map<string, Hub>();
+  for (let i = 0; i < hubs.length; i++) {
+    const hk = hubKeys[i];
+    byName.set(hk, hubs[i].name);
+    if (!hubByKey.has(hk)) hubByKey.set(hk, hubs[i]);
+  }
   const settled = new Map<string, Placed>();
   for (const [k, indices] of byLocality) {
     const named = byName.get(k);
@@ -284,10 +319,10 @@ export function placeEvents(events: Placeable[], hubs: Hub[], ownBucketMin = OWN
   }
 
   const places = events.map((ev, i): Placed => {
-    const k = key(ev.locality);
+    const k = eventKeys[i];
     // A town's name is not believed over coordinates that sit outside it: a
     // listing saying "Bathurst" with a pin in Orange is filed by the pin.
-    const hub = k ? hubs.find((h) => key(h.name) === k) : undefined;
+    const hub = k ? hubByKey.get(k) : undefined;
     const outside = Boolean(hub && hub.lat != null && hub.lng != null && ev.lat != null && ev.lng != null &&
       haversineKm(ev.lat, ev.lng, hub.lat, hub.lng) > hub.radiusKm);
     const known = k && !outside ? settled.get(k) : undefined;
@@ -296,23 +331,24 @@ export function placeEvents(events: Placeable[], hubs: Hub[], ownBucketMin = OWN
     if (known !== undefined) return clashes(ev.region, known.area) ? NOWHERE : known;
     // Coordinates have already had their say, whichever way it went; only a
     // listing that never had any, or had wrong ones, falls through to name.
-    const town = byCoords[i] || (ev.lat == null || badCoords[i] ? hubNamedIn(ev, hubs) : ELSEWHERE);
+    const town = byCoords[i] || (ev.lat == null || badCoords[i] ? hubNamedIn(ev, hubs, hubWordList) : ELSEWHERE);
     return clashes(ev.region, town) ? NOWHERE : inArea(town);
   });
 
-  const leftovers = new Map<string, { label: string; count: number }>();
-  events.forEach((ev, i) => {
-    const k = key(ev.locality);
-    if (places[i].place || !k) return;
-    const entry = leftovers.get(k) ?? { label: ev.locality.trim(), count: 0 };
+  const leftovers = new Map<string, { label: string; count: number; indices: number[] }>();
+  for (let i = 0; i < events.length; i++) {
+    const k = eventKeys[i];
+    if (places[i].place || !k) continue;
+    const entry = leftovers.get(k) ?? { label: events[i].locality.trim(), count: 0, indices: [] };
     entry.count++;
+    entry.indices.push(i);
     leftovers.set(k, entry);
-  });
-  for (const [k, { label, count }] of leftovers) {
+  }
+  for (const { label, count, indices } of leftovers.values()) {
     if (count < ownBucketMin) continue;
-    events.forEach((ev, i) => {
-      if (!places[i].place && key(ev.locality) === k) places[i] = { place: label, area: ELSEWHERE };
-    });
+    for (const i of indices) {
+      if (!places[i].place) places[i] = { place: label, area: ELSEWHERE };
+    }
   }
 
   return places.map((p, i) => ({ ...p, badCoords: badCoords[i] }));
@@ -391,12 +427,12 @@ function commonest(names: string[]): string {
 }
 
 /** The town named in an event's locality or in the tail of its address. */
-function hubNamedIn(ev: Placeable, hubs: Hub[]): string {
+function hubNamedIn(ev: Placeable, hubs: Hub[], hubWordList: string[][] = hubs.map((h) => words(h.name))): string {
   const parts = ev.address.split(',').map((p) => p.trim()).filter(Boolean);
   const text = words([ev.locality, ...parts.slice(1)].join(' '));
   if (text.length === 0) return ELSEWHERE;
-  for (const hub of hubs) {
-    if (containsWords(text, words(hub.name))) return hub.name;
+  for (let i = 0; i < hubs.length; i++) {
+    if (containsWords(text, hubWordList[i])) return hubs[i].name;
   }
   return ELSEWHERE;
 }

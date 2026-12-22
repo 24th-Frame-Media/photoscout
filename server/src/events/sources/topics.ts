@@ -9,7 +9,8 @@
  * whole set. Custom terms still work exactly as before and are simply appended.
  */
 
-import { isAnimalRaceMeeting } from '../animalRacing.js';
+import { isAnimalRaceMeetingText } from '../animalRacing.js';
+import { anyMentionText, compileTerm, compileTermSet, indexText, indexTexts, keyTokenOf, mentionsIn, tokensIn, type CompiledTerm, type TextIndex } from '../textMatch.js';
 
 export interface EventTopic {
   key: string;
@@ -225,12 +226,6 @@ export const ALL_CATEGORIES = [...EVENT_TOPICS.map((t) => t.category), GENERAL_C
  */
 const USELESS = new Set(['event', 'events', 'other', 'general', 'misc', 'facebook', 'eventbrite', 'ticketmaster', 'seatgeek', 'websearch', 'ical', '']);
 
-/** Whole-word match, so "art" does not fire on "Bathurst" or "party". */
-function mentions(haystack: string, needle: string): boolean {
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(haystack);
-}
-
 const VENUE_PERFORMANCE_REGEX = /\b(entertainment centre|theatre|theater|concert hall|opera house|auditorium|amphitheatre)\b/i;
 const VENUE_MOTORSPORT_REGEX = /\b(circuit|raceway|speedway|dragway|motorsport park)\b/i;
 
@@ -246,9 +241,10 @@ const AUTO_ANCHORS = [
   'circuit', 'dragway', 'drag strip', 'skid pan', 'burnout', 'bathurst 1000',
   'show and shine', "show 'n' shine", 'show & shine', 'cars and coffee', 'swap meet',
 ];
+const AUTO_ANCHOR_MATCHERS = compileTermSet(AUTO_ANCHORS);
 
-function hasAutomotiveAnchor(text: string): boolean {
-  return AUTO_ANCHORS.some((anchor) => mentions(text, anchor)) || VENUE_MOTORSPORT_REGEX.test(text);
+function hasAutomotiveAnchorText(text: string): boolean {
+  return anyMentionText(text, AUTO_ANCHOR_MATCHERS) || VENUE_MOTORSPORT_REGEX.test(text);
 }
 
 function phraseWeight(phrase: string): { title: number; body: number } {
@@ -265,33 +261,171 @@ function phraseWeight(phrase: string): { title: number; body: number } {
   return { title: 4, body: 1 };
 }
 
-function topicMatchesSourceCategory(topic: EventTopic, sourceCat: string): boolean {
-  const normCat = sourceCat.trim().toLowerCase();
+const stripS = (s: string): string => s.replace(/s$/, '');
+
+interface CompiledTopicTerm {
+  lower: string;
+  lowerNoS: string;
+  matcher: CompiledTerm;
+  index: TextIndex;
+}
+
+interface CompiledPhrase {
+  matcher: CompiledTerm;
+  title: number;
+  body: number;
+}
+
+interface CompiledTopic {
+  category: string;
+  categoryMatcher: CompiledTerm;
+  categoryLower: string;
+  categoryLowerNoS: string;
+  cleanLabel: string;
+  cleanLabelNoS: string;
+  labelIndex: TextIndex;
+  phrases: CompiledPhrase[];
+  terms: CompiledTopicTerm[];
+}
+
+const COMPILED_TOPICS: CompiledTopic[] = EVENT_TOPICS.map((topic) => {
+  const cleanLabel = topic.label.replace(/^[^\w\s]+/, '').trim().toLowerCase();
+  const categoryLower = topic.category.toLowerCase();
+  const phrases = [...new Set([...topic.terms, ...(topic.hints ?? [])])].map((phrase) => {
+    const weight = phraseWeight(phrase);
+    return { matcher: compileTerm(phrase), title: weight.title, body: weight.body };
+  });
+  const terms = topic.terms.map((term) => {
+    const lower = term.toLowerCase();
+    return {
+      lower,
+      lowerNoS: stripS(lower),
+      matcher: compileTerm(term),
+      index: indexText(term),
+    };
+  });
+  return {
+    category: topic.category,
+    categoryMatcher: compileTerm(topic.category),
+    categoryLower,
+    categoryLowerNoS: stripS(categoryLower),
+    cleanLabel,
+    cleanLabelNoS: stripS(cleanLabel),
+    labelIndex: indexText(topic.label),
+    phrases,
+    terms,
+  };
+});
+
+interface SingleTopicPhrase {
+  topic: number;
+  title: number;
+  body: number;
+}
+
+interface MultiTopicPhrase {
+  topic: number;
+  matcher: CompiledTerm;
+  title: number;
+  body: number;
+  seen: number;
+}
+
+/**
+ * Phrase index over every topic: single-word phrases are looked up by the
+ * haystack's tokens directly, and multi-word phrases only when one of their
+ * required words is present.
+ */
+const SINGLE_TOPIC_PHRASES = new Map<string, SingleTopicPhrase[]>();
+const MULTI_TOPIC_PHRASES_BY_TOKEN = new Map<string, MultiTopicPhrase[]>();
+const MULTI_TOPIC_PHRASES_NO_TOKEN: MultiTopicPhrase[] = [];
+let multiPhraseGeneration = 0;
+
+for (let topicIndex = 0; topicIndex < COMPILED_TOPICS.length; topicIndex++) {
+  for (const phrase of COMPILED_TOPICS[topicIndex].phrases) {
+    if (phrase.matcher.single) {
+      const entry: SingleTopicPhrase = { topic: topicIndex, title: phrase.title, body: phrase.body };
+      const list = SINGLE_TOPIC_PHRASES.get(phrase.matcher.phrase);
+      if (list) list.push(entry);
+      else SINGLE_TOPIC_PHRASES.set(phrase.matcher.phrase, [entry]);
+      continue;
+    }
+    const entry: MultiTopicPhrase = {
+      topic: topicIndex,
+      matcher: phrase.matcher,
+      title: phrase.title,
+      body: phrase.body,
+      seen: 0,
+    };
+    const key = keyTokenOf(phrase.matcher);
+    if (key === null) {
+      MULTI_TOPIC_PHRASES_NO_TOKEN.push(entry);
+      continue;
+    }
+    const list = MULTI_TOPIC_PHRASES_BY_TOKEN.get(key);
+    if (list) list.push(entry);
+    else MULTI_TOPIC_PHRASES_BY_TOKEN.set(key, [entry]);
+  }
+}
+
+interface SourceCategoryContext {
+  normCat: string;
+  normCatNoS: string;
+  matcher: CompiledTerm;
+  index: TextIndex;
+}
+
+const SOURCE_MATCH_CACHE_LIMIT = 256;
+const sourceMatchCache = new Map<string, boolean[]>();
+
+function sourceCategoryContext(suppliedLower: string): SourceCategoryContext {
+  return {
+    normCat: suppliedLower,
+    normCatNoS: stripS(suppliedLower),
+    matcher: compileTerm(suppliedLower),
+    index: indexText(suppliedLower),
+  };
+}
+
+function topicMatchesSourceCategory(topic: CompiledTopic, source: SourceCategoryContext): boolean {
+  const { normCat } = source;
   if (!normCat) return false;
 
-  const cleanLabel = topic.label.replace(/^[^\w\s]+/, '').trim().toLowerCase();
-  const cleanCat = topic.category.toLowerCase();
+  if (normCat === topic.categoryLower || normCat === topic.cleanLabel) return true;
 
-  if (normCat === cleanCat || normCat === cleanLabel) return true;
+  if (source.normCatNoS === topic.categoryLowerNoS || source.normCatNoS === topic.cleanLabelNoS) return true;
 
-  const stripS = (s: string) => s.replace(/s$/, '');
-  if (stripS(normCat) === stripS(cleanCat) || stripS(normCat) === stripS(cleanLabel)) return true;
-
-  if (mentions(topic.label, normCat) || mentions(normCat, topic.category)) return true;
+  if (mentionsIn(topic.labelIndex, source.matcher) || mentionsIn(source.index, topic.categoryMatcher)) return true;
 
   for (const term of topic.terms) {
-    const normTerm = term.toLowerCase();
     if (
-      normCat === normTerm ||
-      stripS(normCat) === stripS(normTerm) ||
-      mentions(normCat, term) ||
-      mentions(term, normCat)
+      normCat === term.lower ||
+      source.normCatNoS === term.lowerNoS ||
+      mentionsIn(source.index, term.matcher) ||
+      mentionsIn(term.index, source.matcher)
     ) {
       return true;
     }
   }
 
   return false;
+}
+
+/**
+ * Source categories repeat across every row, so resolve each against the
+ * topics once and remember the per-topic verdicts.
+ */
+function sourceCategoryMatches(suppliedLower: string): boolean[] {
+  const cached = sourceMatchCache.get(suppliedLower);
+  if (cached) return cached;
+  const source = sourceCategoryContext(suppliedLower);
+  const matches = COMPILED_TOPICS.map((topic) => topicMatchesSourceCategory(topic, source));
+  if (sourceMatchCache.size >= SOURCE_MATCH_CACHE_LIMIT) {
+    const oldest = sourceMatchCache.keys().next().value;
+    if (oldest !== undefined) sourceMatchCache.delete(oldest);
+  }
+  sourceMatchCache.set(suppliedLower, matches);
+  return matches;
 }
 
 /**
@@ -308,49 +442,81 @@ export function classifyEvent(
   sourceCategory = '',
   venueName = ''
 ): string {
-  const head = title;
-  const body = `${title} ${description}`.slice(0, 1500);
-  const fullText = `${title} ${description} ${venueName}`;
+  const base = `${title} ${description}`;
+  const fullText = `${base} ${venueName}`;
+  const { head: headIndex, body: bodyIndex } = indexTexts(title, base.slice(0, 1500));
 
   const supplied = sourceCategory.trim();
-  const validSourceCat = supplied && !USELESS.has(supplied.toLowerCase());
+  const suppliedLower = supplied.toLowerCase();
+  const validSourceCat = supplied !== '' && !USELESS.has(suppliedLower);
 
   // A horse, harness or greyhound meeting is Sport before any scoring runs.
   // "Race", "race day" and "racing" are motorsport hints too, and a saddle
   // race was landing in Seasonal off "Anzac Day" and in Motorsport off "race".
-  if (isAnimalRaceMeeting(fullText)) return 'Sport';
+  if (isAnimalRaceMeetingText(fullText)) return 'Sport';
 
   let best: { category: string; score: number } | null = null;
+  const sourceMatches = validSourceCat ? sourceCategoryMatches(suppliedLower) : null;
+  const venuePerformance = venueName ? VENUE_PERFORMANCE_REGEX.test(venueName) : false;
+  const venueMotorsport = venueName ? VENUE_MOTORSPORT_REGEX.test(venueName) : false;
+  const automotiveAnchor = hasAutomotiveAnchorText(fullText);
 
-  for (const topic of EVENT_TOPICS) {
-    let score = 0;
+  const scores = new Array<number>(COMPILED_TOPICS.length).fill(0);
+  const headTokens = tokensIn(headIndex);
+  const bodyTokens = tokensIn(bodyIndex);
 
-    const phrases = new Set([...topic.terms, ...(topic.hints ?? [])]);
-    for (const phrase of phrases) {
-      const { title: titlePts, body: bodyPts } = phraseWeight(phrase);
-      if (mentions(head, phrase)) {
-        score += titlePts;
-      } else if (mentions(body, phrase)) {
-        score += bodyPts;
-      }
+  for (const token of headTokens) {
+    const entries = SINGLE_TOPIC_PHRASES.get(token);
+    if (!entries) continue;
+    for (const entry of entries) scores[entry.topic] += entry.title;
+  }
+  for (const token of bodyTokens) {
+    if (headTokens.has(token)) continue;
+    const entries = SINGLE_TOPIC_PHRASES.get(token);
+    if (!entries) continue;
+    for (const entry of entries) scores[entry.topic] += entry.body;
+  }
+
+  const generation = ++multiPhraseGeneration;
+  for (const token of headTokens) {
+    const entries = MULTI_TOPIC_PHRASES_BY_TOKEN.get(token);
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.seen === generation) continue;
+      entry.seen = generation;
+      if (mentionsIn(headIndex, entry.matcher)) scores[entry.topic] += entry.title;
+      else if (mentionsIn(bodyIndex, entry.matcher)) scores[entry.topic] += entry.body;
     }
+  }
+  for (const token of bodyTokens) {
+    const entries = MULTI_TOPIC_PHRASES_BY_TOKEN.get(token);
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.seen === generation) continue;
+      entry.seen = generation;
+      if (mentionsIn(headIndex, entry.matcher)) scores[entry.topic] += entry.title;
+      else if (mentionsIn(bodyIndex, entry.matcher)) scores[entry.topic] += entry.body;
+    }
+  }
+  for (const entry of MULTI_TOPIC_PHRASES_NO_TOKEN) {
+    if (mentionsIn(headIndex, entry.matcher)) scores[entry.topic] += entry.title;
+    else if (mentionsIn(bodyIndex, entry.matcher)) scores[entry.topic] += entry.body;
+  }
+
+  for (let topicIndex = 0; topicIndex < COMPILED_TOPICS.length; topicIndex++) {
+    const topic = COMPILED_TOPICS[topicIndex];
+    let score = scores[topicIndex];
 
     // Venue Context Prior
-    if (venueName) {
-      if (VENUE_PERFORMANCE_REGEX.test(venueName)) {
-        if (topic.category === 'Live music' || topic.category === 'Arts & culture') {
-          score += 6;
-        }
-      }
-      if (VENUE_MOTORSPORT_REGEX.test(venueName)) {
-        if (topic.category === 'Motorsport' || topic.category === 'Cars & bikes') {
-          score += 12;
-        }
-      }
+    if (venuePerformance && (topic.category === 'Live music' || topic.category === 'Arts & culture')) {
+      score += 6;
+    }
+    if (venueMotorsport && (topic.category === 'Motorsport' || topic.category === 'Cars & bikes')) {
+      score += 12;
     }
 
     // Source Category Boost
-    if (validSourceCat && topicMatchesSourceCategory(topic, supplied)) {
+    if (sourceMatches && sourceMatches[topicIndex]) {
       score += 12;
     }
 
@@ -358,7 +524,7 @@ export function classifyEvent(
     // For Cars & bikes and Motorsport, do NOT assign the category unless the text has at least one automotive anchor
     if (
       (topic.category === 'Cars & bikes' || topic.category === 'Motorsport') &&
-      !hasAutomotiveAnchor(fullText)
+      !automotiveAnchor
     ) {
       score = 0;
     }
@@ -372,8 +538,8 @@ export function classifyEvent(
 
   if (validSourceCat) {
     if (
-      (supplied.toLowerCase() === 'cars & bikes' || supplied.toLowerCase() === 'motorsport') &&
-      !hasAutomotiveAnchor(fullText)
+      (suppliedLower === 'cars & bikes' || suppliedLower === 'motorsport') &&
+      !automotiveAnchor
     ) {
       return GENERAL_CATEGORY;
     }

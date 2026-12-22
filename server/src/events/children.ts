@@ -68,9 +68,13 @@ const AGE_RANGE = /\bage[sd]?\s*(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\b/gi;
 
 const strip = (text: string): string => INCIDENTAL.reduce((t, re) => t.replace(re, ' '), text);
 
+const CHILD_WORD_RE = new RegExp(String.raw`\b${CHILD_WORD}\b`, 'i');
+const CHILD_WORD_WORDS_RE = new RegExp(String.raw`\b${CHILD_WORD}\b`, 'gi');
+
 /** The words that made it a children's event, or null when nothing did. */
 export function whyForChildren(title: string, description = ''): string | null {
-  const inTitle = strip(title).match(new RegExp(String.raw`\b${CHILD_WORD}\b`, 'i'));
+  if (!title && !description) return null;
+  const inTitle = strip(title).match(CHILD_WORD_RE);
   if (inTitle) return inTitle[0];
   if (FOR_EVERYONE.test(title)) return null;
 
@@ -81,7 +85,7 @@ export function whyForChildren(title: string, description = ''): string | null {
   }
   for (const m of body.matchAll(AGE_RANGE)) if (Number(m[2]) <= 17) return m[0];
   // Mentioned over and over, the child is the subject.
-  const words = body.match(new RegExp(String.raw`\b${CHILD_WORD}\b`, 'gi')) ?? [];
+  const words = body.match(CHILD_WORD_WORDS_RE) ?? [];
   return words.length >= 3 ? words.join(', ') : null;
 }
 

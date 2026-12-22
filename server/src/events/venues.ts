@@ -96,51 +96,140 @@ export function unifyVenueNames(
     .filter((v) => v.name.trim())
     .map((v) => ({ ...v, key: venueKey(v.name) }))
     .filter((v) => v.key.length > 0);
+  if (named.length < 2) return new Map();
 
-  // Cluster ids, merged as pairs are found to describe the same place.
-  const cluster = new Map<string, number>();
-  named.forEach((v, i) => cluster.set(v.name, i));
+  const n = named.length;
+  const keys = named.map((v) => v.key);
+  const keyStrings = keys.map((k) => k.join(' '));
+
+  // Sorted unique words for each key. Absorbs() only cares whether a word
+  // value is present, plus array length; candidates can be indexed by this.
+  const uniqueValues: string[][] = [];
+  const signatures: string[] = [];
+  for (const key of keys) {
+    const values: string[] = [];
+    for (const word of key) {
+      if (values.length === 0 || values[values.length - 1] !== word) values.push(word);
+    }
+    uniqueValues.push(values);
+    signatures.push(values.join(' '));
+  }
+
+  // Candidate pairs only: exact-key groups, and keys that absorb another by
+  // dropping only locality words. Keeping these in order lets the union pass
+  // below reproduce the original pair order exactly.
+  const adjacency: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
+  const addPair = (i: number, j: number): void => {
+    if (i === j || named[i].name === named[j].name) return;
+    adjacency[i].add(j);
+    adjacency[j].add(i);
+  };
+
+  const byExact = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    const list = byExact.get(keyStrings[i]);
+    if (list) list.push(i);
+    else byExact.set(keyStrings[i], [i]);
+  }
+  for (const list of byExact.values()) {
+    for (let a = 0; a < list.length; a++) {
+      for (let b = a + 1; b < list.length; b++) addPair(list[a], list[b]);
+    }
+  }
+
+  const bySignature = new Map<string, number[]>();
+  for (let i = 0; i < n; i++) {
+    const sig = signatures[i];
+    const list = bySignature.get(sig);
+    if (list) list.push(i);
+    else bySignature.set(sig, [i]);
+  }
+
+  for (let b = 0; b < n; b++) {
+    const bKey = keys[b];
+    if (bKey.length === 0) continue;
+    const values = uniqueValues[b];
+    const localityValues = values.filter((w) => localitySet.has(w));
+    if (localityValues.length === 0) continue;
+
+    const consider = (a: number): void => {
+      if (a === b || named[a].name === named[b].name) return;
+      if (absorbs(keys[a], bKey, localitySet)) addPair(a, b);
+    };
+
+    if (localityValues.length <= 16) {
+      const total = 1 << localityValues.length;
+      for (let mask = 1; mask < total; mask++) {
+        const removed = new Set<string>();
+        for (let bit = 0; bit < localityValues.length; bit++) {
+          if (mask & (1 << bit)) removed.add(localityValues[bit]);
+        }
+        const sig = values.filter((w) => !removed.has(w)).join(' ');
+        const candidates = bySignature.get(sig);
+        if (candidates) for (const a of candidates) consider(a);
+      }
+    } else {
+      // Pathological key full of town names: fall back to checking every
+      // shorter-or-equal name rather than enumerating 2^k subsets.
+      for (let a = 0; a < n; a++) if (keys[a].length <= bKey.length) consider(a);
+    }
+  }
+
+  const ordered = adjacency.map((set) => [...set].sort((a, b) => a - b));
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const find = (x: number): number => {
+    let root = x;
+    while (parent[root] !== root) root = parent[root];
+    while (parent[x] !== root) {
+      const next = parent[x];
+      parent[x] = root;
+      x = next;
+    }
+    return root;
+  };
 
   // The localities a cluster has picked up so far. Clustering is transitive —
   // "Showground" bridges "Bathurst Showground" and "Orange Showground" unless
   // this is tracked — so a cluster that has already claimed a locality may
   // only absorb names naming that same locality or none at all.
-  const clusterLocalities = new Map<number, Set<string>>();
-  named.forEach((v, i) => clusterLocalities.set(i, new Set(v.key.filter((w) => localitySet.has(w)))));
+  const clusterLocalities: Set<string>[] = keys.map(
+    (key) => new Set(key.filter((w) => localitySet.has(w)))
+  );
 
-  const rename = (from: number, to: number): void => {
-    for (const [name, id] of cluster) if (id === from) cluster.set(name, to);
-    const merged = new Set([...clusterLocalities.get(to)!, ...clusterLocalities.get(from)!]);
-    clusterLocalities.set(to, merged);
-    clusterLocalities.set(from, merged);
+  const overlaps = (a: Set<string>, b: Set<string>): boolean => {
+    if (a.size === 0 || b.size === 0) return true;
+    const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+    for (const word of small) if (large.has(word)) return true;
+    return false;
   };
 
-  for (const a of named) {
-    for (const b of named) {
-      if (a.name === b.name) continue;
-      const same =
-        a.key.join(' ') === b.key.join(' ') ||
-        absorbs(a.key, b.key, localitySet) ||
-        absorbs(b.key, a.key, localitySet);
-      if (!same) continue;
-      const ia = cluster.get(a.name)!;
-      const ib = cluster.get(b.name)!;
-      if (ia === ib) continue;
-      const la = clusterLocalities.get(ia)!;
-      const lb = clusterLocalities.get(ib)!;
+  for (let i = 0; i < n; i++) {
+    for (const j of ordered[i]) {
+      const ri = find(i);
+      const rj = find(j);
+      if (ri === rj) continue;
+      const li = clusterLocalities[ri];
+      const lj = clusterLocalities[rj];
       // Both clusters already name a locality, and not the same one: two
       // different towns' venues, not one venue two ways.
-      if (la.size > 0 && lb.size > 0 && ![...la].some((w) => lb.has(w))) continue;
-      rename(Math.max(ia, ib), Math.min(ia, ib));
+      if (!overlaps(li, lj)) continue;
+      if (li.size < lj.size) {
+        parent[ri] = rj;
+        for (const word of li) lj.add(word);
+      } else {
+        parent[rj] = ri;
+        for (const word of lj) li.add(word);
+      }
     }
   }
 
   const byCluster = new Map<number, typeof named>();
-  for (const v of named) {
-    const id = cluster.get(v.name)!;
+  for (let i = 0; i < n; i++) {
+    const id = find(i);
     const list = byCluster.get(id);
-    if (list) list.push(v);
-    else byCluster.set(id, [v]);
+    if (list) list.push(named[i]);
+    else byCluster.set(id, [named[i]]);
   }
 
   const out = new Map<string, string>();
@@ -175,15 +264,19 @@ export function localitiesFrom(areaNames: string[], addresses: string[]): Set<st
   for (const name of areaNames) add(name);
 
   // A component that shows up late in several addresses is a town, not a
-  // street: streets lead an address, towns follow one.
+  // street: streets lead an address, towns follow one. Collapse repeated
+  // addresses first — sources repeat the same venue address many times — and
+  // weight their parts by how often the address occurred.
+  const frequencies = new Map<string, number>();
+  for (const address of addresses) frequencies.set(address, (frequencies.get(address) ?? 0) + 1);
   const seen = new Map<string, number>();
-  for (const address of addresses) {
+  for (const [address, frequency] of frequencies) {
     const parts = address.split(',').map((p) => p.trim()).filter(Boolean);
     for (const part of parts.slice(1)) {
       if (/\d/.test(part) || part.split(/\s+/).length > 3) continue;
       if (isRegion(part) || isCountry(part) || isPostcode(part)) continue;
       const key = part.toLowerCase();
-      seen.set(key, (seen.get(key) ?? 0) + 1);
+      seen.set(key, (seen.get(key) ?? 0) + frequency);
     }
   }
   for (const [part, count] of seen) if (count >= 3) add(part);

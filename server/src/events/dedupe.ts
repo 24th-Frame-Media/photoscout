@@ -59,56 +59,6 @@ function titleVenue(title: string): string {
   return parts[parts.length - 1].trim();
 }
 
-function effectiveVenue(ev: DedupeInput): string | null {
-  if (ev.venueName != null && ev.venueName.trim() !== '') {
-    return ev.venueName.trim();
-  }
-  return extractVenueFromTitle(ev.title);
-}
-
-interface DateSpan {
-  startDay: string;
-  endDay: string;
-}
-
-function eventDateSpan(ev: DedupeInput): DateSpan {
-  const startDay = localDay(ev.startTime);
-  const endDay = ev.endTime ? localDay(ev.endTime) : startDay;
-  return {
-    startDay,
-    endDay: endDay < startDay ? startDay : endDay,
-  };
-}
-
-function datesOverlap(a: DedupeInput, b: DedupeInput): boolean {
-  const spanA = eventDateSpan(a);
-  const spanB = eventDateSpan(b);
-  return spanA.startDay <= spanB.endDay && spanB.startDay <= spanA.endDay;
-}
-
-/** Whether two events' date spans overlap (true for point events that share a day). */
-function spansOverlap(a: DedupeInput, b: DedupeInput): boolean {
-  const aStart = Date.parse(a.startTime);
-  const aEnd = a.endTime ? Date.parse(a.endTime) : aStart;
-  const bStart = Date.parse(b.startTime);
-  const bEnd = b.endTime ? Date.parse(b.endTime) : bStart;
-  return aStart <= bEnd && bStart <= aEnd;
-}
-
-function isPrefixTitleMatch(a: DedupeInput, b: DedupeInput): boolean {
-  const normA = normalizeTitle(a.title);
-  const normB = normalizeTitle(b.title);
-  if (!normA || !normB) return false;
-
-  const coreA = coreTitle(a.title);
-  const coreB = coreTitle(b.title);
-
-  // One title has the other as its prefix before ` | ` or ` - `
-  if (normA === coreB && normB !== coreB) return true;
-  if (normB === coreA && normA !== coreA) return true;
-  return false;
-}
-
 /** Words that say what kind of listing it is, not which event. */
 const GENERIC_WORDS = new Set([
   'concert', 'support', 'supported', 'featuring', 'feat', 'special', 'guest', 'guests', 'night', 'event',
@@ -124,21 +74,8 @@ const GENERIC_VENUE_WORDS = new Set([
 /** "Duggans" and "Duggan" are one word. */
 const stem = (w: string): string => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
 
-function words(text: string | null | undefined): Set<string> {
-  return new Set(
-    normalizeTitle(text ?? '')
-      .split(' ')
-      .map(stem)
-      .filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !GENERIC_WORDS.has(w))
-  );
-}
-
-function samePlace(a: DedupeInput, b: DedupeInput): boolean {
-  return samePlaceWithin(a, b, 0.6);
-}
-
-function sameUrl(a: DedupeInput, b: DedupeInput): boolean {
-  return Boolean(a.url && b.url && a.url === b.url);
+function sameUrl(a: Prepared, b: Prepared): boolean {
+  return a.urlKey !== null && a.urlKey === b.urlKey;
 }
 
 /** The street line of an address, lowercased: "70 Keppel Street" from "70 Keppel Street, Bathurst". */
@@ -147,24 +84,195 @@ function streetLine(address: string | null | undefined): string {
 }
 
 /**
+ * The pieces of one event every pass asks for, worked out once.
+ * Titles, venues and date spans are read by several nested loops; normalizing
+ * them per pair made the passes O(pairs * text) instead of O(events + pairs).
+ */
+interface Prepared {
+  id: number;
+  startTime: string;
+  lat: number | null;
+  lng: number | null;
+  venueName?: string | null;
+  dateOnly?: number | boolean | null;
+  normTitle: string;
+  core: string;
+  urlKey: string | null;
+  /** words(title) */
+  titleWords: Set<string>;
+  /** words(venueName), for samePlaceWithin's effective venue */
+  rawVenueWords: Set<string>;
+  /** words(venueName) minus generic venue words, as both list and set */
+  rawVenueFiltered: string[];
+  rawVenueFilteredSet: Set<string>;
+  /** words(venueName || titleVenue(title)) minus generic venue words */
+  effectiveVenueWords: string[];
+  effectiveVenueSet: Set<string>;
+  street: string;
+  startDay: string;
+  endDay: string;
+  /** Index of this event's initial dedupe group, ordered lexicographically by group id. */
+  groupIdx: number;
+}
+
+function wordsFromNorm(norm: string): Set<string> {
+  return new Set(
+    norm
+      .split(' ')
+      .map(stem)
+      .filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !GENERIC_WORDS.has(w))
+  );
+}
+
+interface TitleFields {
+  norm: string;
+  core: string;
+  words: Set<string>;
+}
+
+interface VenueFields {
+  rawWords: Set<string>;
+  filteredWords: string[];
+  filteredSet: Set<string>;
+}
+
+interface PrepareCache {
+  days: Map<string, string>;
+  norms: Map<string, string>;
+  titles: Map<string, TitleFields>;
+  venues: Map<string, VenueFields>;
+  titleVenues: Map<string, string>;
+  streets: Map<string, string>;
+}
+
+function cachedNorm(ctx: PrepareCache, text: string): string {
+  let norm = ctx.norms.get(text);
+  if (norm === undefined) {
+    norm = normalizeTitle(text);
+    ctx.norms.set(text, norm);
+  }
+  return norm;
+}
+
+function cachedTitleFields(ctx: PrepareCache, title: string): TitleFields {
+  let fields = ctx.titles.get(title);
+  if (fields === undefined) {
+    const norm = cachedNorm(ctx, title);
+    const parts = splitTitleSegments(title);
+    // With no separator the whole title is its own core; normalizing the
+    // prefix again would just repeat norm.
+    const core = parts.length === 1 ? norm : cachedNorm(ctx, parts[0].trim());
+    fields = { norm, core, words: wordsFromNorm(norm) };
+    ctx.titles.set(title, fields);
+  }
+  return fields;
+}
+
+function cachedVenueFields(ctx: PrepareCache, text: string | null | undefined): VenueFields {
+  const key = text ?? '';
+  let fields = ctx.venues.get(key);
+  if (fields === undefined) {
+    const rawWords = wordsFromNorm(cachedNorm(ctx, key));
+    const filteredWords = [...rawWords].filter((w) => !GENERIC_VENUE_WORDS.has(w));
+    fields = { rawWords, filteredWords, filteredSet: new Set(filteredWords) };
+    ctx.venues.set(key, fields);
+  }
+  return fields;
+}
+
+function cachedDay(ctx: PrepareCache, iso: string): string {
+  let day = ctx.days.get(iso);
+  if (day === undefined) {
+    day = localDay(iso);
+    ctx.days.set(iso, day);
+  }
+  return day;
+}
+
+function cachedTitleVenue(ctx: PrepareCache, title: string): string {
+  let venue = ctx.titleVenues.get(title);
+  if (venue === undefined) {
+    venue = titleVenue(title);
+    ctx.titleVenues.set(title, venue);
+  }
+  return venue;
+}
+
+function cachedStreet(ctx: PrepareCache, address: string | null | undefined): string {
+  const key = address ?? '';
+  let street = ctx.streets.get(key);
+  if (street === undefined) {
+    street = streetLine(key);
+    ctx.streets.set(key, street);
+  }
+  return street;
+}
+
+function prepare(ev: DedupeInput, ctx: PrepareCache): Prepared {
+  const startDay = cachedDay(ctx, ev.startTime);
+  let endDay = ev.endTime ? cachedDay(ctx, ev.endTime) : startDay;
+  if (endDay < startDay) endDay = startDay;
+  const titleFields = cachedTitleFields(ctx, ev.title);
+  const rawVenue = cachedVenueFields(ctx, ev.venueName);
+  // samePlaceWithin treats an empty venueName as absent and falls back to the
+  // venue in a pipelined title.
+  const effectiveVenue = ev.venueName
+    ? rawVenue
+    : cachedVenueFields(ctx, cachedTitleVenue(ctx, ev.title));
+  return {
+    id: ev.id,
+    startTime: ev.startTime,
+    lat: ev.lat,
+    lng: ev.lng,
+    venueName: ev.venueName,
+    dateOnly: ev.dateOnly,
+    normTitle: titleFields.norm,
+    core: titleFields.core,
+    urlKey: ev.url ? ev.url : null,
+    titleWords: titleFields.words,
+    rawVenueWords: rawVenue.rawWords,
+    rawVenueFiltered: rawVenue.filteredWords,
+    rawVenueFilteredSet: rawVenue.filteredSet,
+    effectiveVenueWords: effectiveVenue.filteredWords,
+    effectiveVenueSet: effectiveVenue.filteredSet,
+    street: cachedStreet(ctx, ev.address),
+    startDay,
+    endDay,
+    groupIdx: 0,
+  };
+}
+
+function shareRawVenue(a: Prepared, b: Prepared): boolean {
+  return a.rawVenueFiltered.some((w) => b.rawVenueFilteredSet.has(w));
+}
+
+function shareEffectiveVenue(a: Prepared, b: Prepared): boolean {
+  return a.effectiveVenueWords.some((w) => b.effectiveVenueSet.has(w));
+}
+
+/**
  * samePlace at a chosen radius. The primary pass keys on the exact same title
  * and day, so two geocodes of one address that land 900 m apart (Bathurst's
  * 70 Keppel Street does) are safe to join; two different titles still need the
  * tighter radius below.
  */
-function samePlaceWithin(a: DedupeInput, b: DedupeInput, km: number): boolean {
-  // Supplement empty venue names with venues extracted from pipelined titles
-  const venA = a.venueName || titleVenue(a.title);
-  const venB = b.venueName || titleVenue(b.title);
-  const va = [...words(venA)].filter((w) => !GENERIC_VENUE_WORDS.has(w));
-  const vb = new Set([...words(venB)].filter((w) => !GENERIC_VENUE_WORDS.has(w)));
-  const shareVenue = va.some((w) => vb.has(w));
-
+function samePlaceWithin(a: Prepared, b: Prepared, km: number): boolean {
   if (a.lat != null && a.lng != null && b.lat != null && b.lng != null) {
     const dist = haversineKm(a.lat, a.lng, b.lat, b.lng);
-    return dist <= km || (dist <= 5.0 && shareVenue);
+    if (dist <= km) return true;
+    return dist <= 5.0 && shareEffectiveVenue(a, b);
   }
-  return shareVenue;
+  return shareEffectiveVenue(a, b);
+}
+
+function samePlace(a: Prepared, b: Prepared): boolean {
+  return samePlaceWithin(a, b, 0.6);
+}
+
+function sameArea(a: Prepared, b: Prepared): boolean {
+  if (samePlace(a, b)) return true;
+  if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) return false;
+  return haversineKm(a.lat, a.lng, b.lat, b.lng) <= AREA_MERGE_KM;
 }
 
 /**
@@ -180,33 +288,52 @@ function samePlaceWithin(a: DedupeInput, b: DedupeInput, km: number): boolean {
  *   - no clash of numbers. "8:30AM Shotgun Start" and "1:00PM Shotgun Start"
  *     are the same words about two different sessions.
  */
-function titlesMatch(a: DedupeInput, b: DedupeInput): boolean {
-  const venue = new Set([...words(a.venueName), ...words(b.venueName)]);
-  const ta = new Set([...words(a.title)].filter((w) => !venue.has(w)));
-  const tb = new Set([...words(b.title)].filter((w) => !venue.has(w)));
-  const shared = [...ta].filter((w) => tb.has(w)).length;
+function titlesMatch(a: Prepared, b: Prepared): boolean {
+  const va = a.rawVenueWords;
+  const vb = b.rawVenueWords;
+  const ta = a.titleWords;
+  const tb = b.titleWords;
+
+  let shared = 0;
+  let onlyA = 0;
+  let onlyB = 0;
+  let numberedA = false;
+  let numberedB = false;
+
+  for (const w of ta) {
+    if (va.has(w) || vb.has(w)) continue;
+    if (tb.has(w)) {
+      shared++;
+    } else {
+      onlyA++;
+      if (/\d/.test(w)) numberedA = true;
+    }
+  }
   if (shared < 2) return false;
-  const onlyA = [...ta].filter((w) => !tb.has(w));
-  const onlyB = [...tb].filter((w) => !ta.has(w));
-  if (Math.min(onlyA.length, onlyB.length) > 1) return false;
-  const numbered = (list: string[]): boolean => list.some((w) => /\d/.test(w));
-  return !(numbered(onlyA) && numbered(onlyB));
+
+  for (const w of tb) {
+    if (va.has(w) || vb.has(w)) continue;
+    if (!ta.has(w)) {
+      onlyB++;
+      if (/\d/.test(w)) numberedB = true;
+    }
+  }
+  if (Math.min(onlyA, onlyB) > 1) return false;
+  return !(numberedA && numberedB);
+}
+
+/** Both events are unplaced: no coordinates and no venue name. */
+function unplaced(ev: Prepared): boolean {
+  return ev.lat == null && !ev.venueName;
 }
 
 /**
- * How far apart two landmarks in the same town can be and still be "the
- * same area" — wider than samePlace's own radius, which is tuned for two
+ * How far apart two landmarks in the same town can be and still be "the same
+ * area" — wider than samePlace's own radius, which is tuned for two
  * geocoders placing one address slightly differently, not for two different
  * venues that happen to host the same market.
  */
 const AREA_MERGE_KM = 8;
-
-/** samePlace, or — with coordinates on both sides — simply the same town. */
-function sameArea(a: DedupeInput, b: DedupeInput): boolean {
-  if (samePlace(a, b)) return true;
-  if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) return false;
-  return haversineKm(a.lat, a.lng, b.lat, b.lng) <= AREA_MERGE_KM;
-}
 
 /**
  * The same event under two titles.
@@ -219,43 +346,85 @@ function sameArea(a: DedupeInput, b: DedupeInput): boolean {
  * set aside. The exact minute is what makes the rest safe; a day with no time
  * is midnight for every listing, and is never matched this way.
  */
-function mergeAcrossTitles(events: DedupeInput[], result: Map<number, string>): void {
-  const parent = new Map<string, string>();
-  const find = (g: string): string => {
+function mergeAcrossTitles(events: Prepared[], result: Map<number, string>, groupIds: string[]): void {
+  // Group ids are sorted lexicographically, so taking the smaller index makes
+  // the lexicographically smallest group id the root, matching the old
+  // Map<string, string> union.
+  const parent = new Int32Array(groupIds.length);
+  for (let i = 0; i < parent.length; i++) parent[i] = i;
+  let merged = false;
+  const find = (g: number): number => {
     let root = g;
-    while (parent.has(root) && parent.get(root) !== root) root = parent.get(root)!;
-    parent.set(g, root);
+    while (parent[root] !== root) root = parent[root];
+    while (parent[g] !== g) {
+      const next = parent[g];
+      parent[g] = root;
+      g = next;
+    }
     return root;
   };
-  const union = (a: string, b: string): void => {
+  const union = (a: number, b: number): void => {
     const ra = find(a);
     const rb = find(b);
     if (ra === rb) return;
-    // The smaller id wins, so the same events always end up with the same group.
-    if (ra < rb) parent.set(rb, ra);
-    else parent.set(ra, rb);
+    merged = true;
+    // The smaller group id wins, so the same events always end up with the same group.
+    if (ra < rb) parent[rb] = ra;
+    else parent[ra] = rb;
   };
 
   // 1. Overlapping date-span matching for multi-day events with matching normalized title at the same venue.
   // Note: dateOnly does not block merging when normalized title and venue match on overlapping dates.
-  const byNormTitle = new Map<string, DedupeInput[]>();
+  // This also subsumes the old mergeAcrossSpans pass: it checks the same
+  // normalized title, overlapping spans and same-place-within-1.5km rule
+  // (plus its unconditional same-URL rule), for every non-empty title.
+  const byNormTitle = new Map<string, Prepared[]>();
   for (const ev of events) {
-    const norm = normalizeTitle(ev.title);
-    if (!norm) continue;
-    const list = byNormTitle.get(norm);
+    if (!ev.normTitle) continue;
+    const list = byNormTitle.get(ev.normTitle);
     if (list) list.push(ev);
-    else byNormTitle.set(norm, [ev]);
+    else byNormTitle.set(ev.normTitle, [ev]);
   }
   for (const list of byNormTitle.values()) {
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const ga = result.get(a.id)!;
-        const gb = result.get(b.id)!;
-        if (find(ga) === find(gb)) continue;
-        if (sameUrl(a, b) || (samePlaceWithin(a, b, 1.5) && datesOverlap(a, b))) union(ga, gb);
+    if (list.length < 2) continue;
+    // A shared URL joins the events outright, even when their dates do not
+    // overlap. Do those in linear time, then check only non-URL pairs whose
+    // date spans actually overlap.
+    const byUrl = new Map<string, Prepared[]>();
+    for (const ev of list) {
+      if (!ev.urlKey) continue;
+      const sameUrlList = byUrl.get(ev.urlKey);
+      if (sameUrlList) sameUrlList.push(ev);
+      else byUrl.set(ev.urlKey, [ev]);
+    }
+    for (const sameUrlList of byUrl.values()) {
+      if (sameUrlList.length < 2) continue;
+      const first = sameUrlList[0].groupIdx;
+      for (let i = 1; i < sameUrlList.length; i++) {
+        union(first, sameUrlList[i].groupIdx);
       }
+    }
+
+    // Sweep events sorted by start day; keep only spans still open at the
+    // current event's start. A span covers a contiguous local-day range, so
+    // this considers exactly the pairs whose spans overlap.
+    const byStart = [...list].sort((a, b) => (a.startDay < b.startDay ? -1 : a.startDay > b.startDay ? 1 : 0));
+    const active: Prepared[] = [];
+    for (const b of byStart) {
+      let keep = 0;
+      for (let i = 0; i < active.length; i++) {
+        if (active[i].endDay >= b.startDay) active[keep++] = active[i];
+      }
+      active.length = keep;
+      const gb = b.groupIdx;
+      for (let i = 0; i < active.length; i++) {
+        const a = active[i];
+        const ga = a.groupIdx;
+        if (find(ga) === find(gb)) continue;
+        if (sameUrl(a, b)) continue; // already joined above
+        if (samePlaceWithin(a, b, 1.5)) union(ga, gb);
+      }
+      active.push(b);
     }
   }
 
@@ -264,30 +433,38 @@ function mergeAcrossTitles(events: DedupeInput[], result: Map<number, string>): 
   // one title has the other as its prefix before ` | ` or ` - `
   // (e.g. `Challenge Bathurst` and `Challenge Bathurst | Regularity Event | Mount Panorama`).
   // Note: dateOnly does not block merging when core title and venue match on overlapping dates.
-  const byCoreTitle = new Map<string, DedupeInput[]>();
+  const byCoreTitle = new Map<string, Prepared[]>();
   for (const ev of events) {
-    const core = coreTitle(ev.title);
-    if (!core) continue;
-    const list = byCoreTitle.get(core);
+    if (!ev.core) continue;
+    const list = byCoreTitle.get(ev.core);
     if (list) list.push(ev);
-    else byCoreTitle.set(core, [ev]);
+    else byCoreTitle.set(ev.core, [ev]);
   }
-  for (const list of byCoreTitle.values()) {
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const ga = result.get(a.id)!;
-        const gb = result.get(b.id)!;
+  for (const [core, list] of byCoreTitle) {
+    if (list.length < 2) continue;
+    // Within one core-title group, isPrefixTitleMatch is true exactly between
+    // a plain title (whole normalized title equals the core) and a pipelined
+    // one (it has extra words after the core). Same-kind pairs never match.
+    const plain: Prepared[] = [];
+    const pipelined: Prepared[] = [];
+    for (const ev of list) {
+      if (ev.normTitle === core) plain.push(ev);
+      else pipelined.push(ev);
+    }
+    if (plain.length === 0 || pipelined.length === 0) continue;
+    for (const a of plain) {
+      const ga = a.groupIdx;
+      for (const b of pipelined) {
+        const gb = b.groupIdx;
         if (find(ga) === find(gb)) continue;
-        if (isPrefixTitleMatch(a, b) && samePlace(a, b) && datesOverlap(a, b)) {
+        if (samePlace(a, b) && a.startDay <= b.endDay && b.startDay <= a.endDay) {
           union(ga, gb);
         }
       }
     }
   }
 
-  const byStart = new Map<string, DedupeInput[]>();
+  const byStart = new Map<string, Prepared[]>();
   for (const ev of events) {
     if (ev.dateOnly) continue;
     const list = byStart.get(ev.startTime);
@@ -295,20 +472,25 @@ function mergeAcrossTitles(events: DedupeInput[], result: Map<number, string>): 
     else byStart.set(ev.startTime, [ev]);
   }
   for (const list of byStart.values()) {
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const b = list[j];
-        const ga = result.get(a.id)!;
-        const gb = result.get(b.id)!;
-        if (find(ga) === find(gb)) continue;
+    if (list.length < 2) continue;
+    const postings = new Map<string, number[]>();
+    const counts = new Int32Array(list.length);
+    const touched: number[] = [];
+    for (let bi = 0; bi < list.length; bi++) {
+      const b = list[bi];
+      eachWordPairCandidate(b, list, postings, counts, touched, (a) => {
+        const ga = a.groupIdx;
+        const gb = b.groupIdx;
+        if (find(ga) === find(gb)) return;
         if (samePlace(a, b) && titlesMatch(a, b)) union(ga, gb);
-      }
+      });
+      addToPostings(b, bi, postings);
     }
   }
-  const byDay = new Map<string, DedupeInput[]>();
+
+  const byDay = new Map<string, Prepared[]>();
   for (const ev of events) {
-    const day = localDay(ev.startTime);
+    const day = ev.startDay;
     const list = byDay.get(day);
     if (list) list.push(ev);
     else byDay.set(day, [ev]);
@@ -326,78 +508,96 @@ function mergeAcrossTitles(events: DedupeInput[], result: Map<number, string>): 
     // midnight regardless of when the event actually runs, so "the same day"
     // is not a fact about it the way it is for a timed listing.
     const timed = list.filter((ev) => !ev.dateOnly);
-    for (let i = 0; i < timed.length; i++) {
-      for (let j = i + 1; j < timed.length; j++) {
-        const a = timed[i];
-        const b = timed[j];
-        const ga = result.get(a.id)!;
-        const gb = result.get(b.id)!;
-        if (find(ga) === find(gb)) continue;
+    if (timed.length < 2) continue;
+    const postings = new Map<string, number[]>();
+    const counts = new Int32Array(timed.length);
+    const touched: number[] = [];
+    for (let bi = 0; bi < timed.length; bi++) {
+      const b = timed[bi];
+      eachWordPairCandidate(b, timed, postings, counts, touched, (a) => {
+        const ga = a.groupIdx;
+        const gb = b.groupIdx;
+        if (find(ga) === find(gb)) return;
         if (sameArea(a, b) && titlesMatch(a, b)) union(ga, gb);
-      }
+      });
+      addToPostings(b, bi, postings);
     }
   }
   // A post that names an event but not where it is, nor when to the minute —
   // "SMSP OPEN PIT LANE 23 SEPTEMBER" on Instagram — joins the one listing
   // that day whose title matches. Only when there is exactly one: a post
   // saying "cars and coffee" matches every meet that Sunday, and joins none.
-  const unplaced = (ev: DedupeInput): boolean => ev.lat == null && !ev.venueName;
   for (const list of byDay.values()) {
+    let placedPostings: Map<string, number[]> | null = null;
+    let counts: Int32Array | null = null;
+    let touched: number[] | null = null;
     for (const a of list) {
       if (!unplaced(a)) continue;
-      const groups = new Set(
-        list.filter((b) => !unplaced(b) && titlesMatch(a, b)).map((b) => find(result.get(b.id)!))
-      );
-      if (groups.size === 1) union(result.get(a.id)!, [...groups][0]);
+      if (!placedPostings) {
+        placedPostings = new Map();
+        counts = new Int32Array(list.length);
+        touched = [];
+        for (let bi = 0; bi < list.length; bi++) {
+          const b = list[bi];
+          if (unplaced(b)) continue;
+          addToPostings(b, bi, placedPostings);
+        }
+      }
+      const groups = new Set<number>();
+      eachWordPairCandidate(a, list, placedPostings, counts!, touched!, (b) => {
+        if (titlesMatch(a, b)) groups.add(find(b.groupIdx));
+      });
+      if (groups.size === 1) union(a.groupIdx, [...groups][0]);
     }
   }
 
-  if (parent.size === 0) return;
-  for (const [id, group] of result) result.set(id, find(group));
+  if (!merged) return;
+  for (const ev of events) result.set(ev.id, groupIds[find(ev.groupIdx)]);
+}
+
+/** Add an event's title words to the word index used for candidate pairs. */
+function addToPostings(ev: Prepared, index: number, postings: Map<string, number[]>): void {
+  // titlesMatch needs two shared distinctive words, so a one-word title can
+  // never form a matching pair.
+  if (ev.titleWords.size < 2) return;
+  for (const w of ev.titleWords) {
+    const list = postings.get(w);
+    if (list) list.push(index);
+    else postings.set(w, [index]);
+  }
 }
 
 /**
- * Second pass: merge events that share the same core (year-stripped, normalized)
- * title and venue across overlapping date spans.
- *
- * "Challenge Bathurst" and "Challenge Bathurst 2026" both reduce to the same
- * core; events spanning Nov 18-22 and Nov 20-22 at the same circuit merge here.
+ * Call `cb` for each earlier/posted event sharing at least two raw title
+ * words with `ev`. Two shared title words are a necessary condition for
+ * titlesMatch (which only removes venue words and can drop the count, never
+ * raise it).
  */
-function mergeAcrossSpans(events: DedupeInput[], result: Map<number, string>): void {
-  const parent = new Map<string, string>();
-  const find = (g: string): string => {
-    let root = g;
-    while (parent.has(root) && parent.get(root) !== root) root = parent.get(root)!;
-    parent.set(g, root);
-    return root;
-  };
-  const union = (a: string, b: string): void => {
-    const ra = find(a); const rb = find(b);
-    if (ra === rb) return;
-    if (ra < rb) parent.set(rb, ra); else parent.set(ra, rb);
-  };
-  // Group events by their normalized (year-stripped) title
-  const byNorm = new Map<string, DedupeInput[]>();
-  for (const ev of events) {
-    const norm = normalizeTitle(ev.title);
-    if (!norm || norm.length < 3) continue;
-    const list = byNorm.get(norm);
-    if (list) list.push(ev); else byNorm.set(norm, [ev]);
-  }
-  for (const list of byNorm.values()) {
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i], b = list[j];
-        const ga = result.get(a.id)!;
-        const gb = result.get(b.id)!;
-        if (find(ga) === find(gb)) continue;
-        // Merge if same normalized title, same venue, overlapping date span
-        if (datesOverlap(a, b) && (sameUrl(a, b) || samePlaceWithin(a, b, 1.5))) union(ga, gb);
-      }
+function eachWordPairCandidate(
+  ev: Prepared,
+  list: Prepared[],
+  postings: Map<string, number[]>,
+  counts: Int32Array,
+  touched: number[],
+  cb: (other: Prepared) => void,
+): void {
+  if (ev.titleWords.size < 2) return;
+  touched.length = 0;
+  for (const w of ev.titleWords) {
+    const seen = postings.get(w);
+    if (!seen) continue;
+    for (let i = 0; i < seen.length; i++) {
+      const index = seen[i];
+      if (counts[index] === 0) touched.push(index);
+      counts[index]++;
     }
   }
-  if (parent.size === 0) return;
-  for (const [id, group] of result) result.set(id, find(group));
+  for (let i = 0; i < touched.length; i++) {
+    const index = touched[i];
+    const count = counts[index];
+    counts[index] = 0;
+    if (count >= 2) cb(list[index]);
+  }
 }
 
 /**
@@ -408,16 +608,24 @@ function mergeAcrossSpans(events: DedupeInput[], result: Map<number, string>): v
  * distinctive words. See mergeAcrossTitles.
  */
 export function assignDedupeGroups(events: DedupeInput[]): Map<number, string> {
-  const sorted = [...events].sort((a, b) => a.startTime.localeCompare(b.startTime) || a.id - b.id);
+  const ctx: PrepareCache = {
+    days: new Map(),
+    norms: new Map(),
+    titles: new Map(),
+    venues: new Map(),
+    titleVenues: new Map(),
+    streets: new Map(),
+  };
+  const prepared = events.map((ev) => prepare(ev, ctx));
+  const sorted = prepared.sort((a, b) => a.startTime.localeCompare(b.startTime) || a.id - b.id);
   const result = new Map<number, string>();
-  const byKey = new Map<string, DedupeInput[][]>(); // key -> clusters
+  const byKey = new Map<string, Prepared[][]>(); // key -> clusters
 
   for (const ev of sorted) {
     // The local day, not the UTC one: a 10am start here is the previous
     // evening in UTC, and a listing that gave only the date is stored at
     // local midnight — on the UTC day before. See day.ts.
-    const date = localDay(ev.startTime);
-    const key = `${normalizeTitle(ev.title)}|${date}`;
+    const key = `${ev.normTitle}|${ev.startDay}`;
     let clusters = byKey.get(key);
     if (!clusters) {
       clusters = [];
@@ -425,20 +633,9 @@ export function assignDedupeGroups(events: DedupeInput[]): Map<number, string> {
     }
     let placed = false;
     for (const cluster of clusters) {
-      const compatible = cluster.every((other) => {
-        if (sameUrl(ev, other)) return true;
-        if (ev.lat == null || ev.lng == null || other.lat == null || other.lng == null) return true;
-        const km = haversineKm(ev.lat, ev.lng, other.lat, other.lng);
-        if (km <= 1.5) return true;
-        const street = streetLine(ev.address);
-        if (street && street === streetLine(other.address) && km <= 5.0) return true;
-        const va = [...words(ev.venueName)].filter((w) => !GENERIC_VENUE_WORDS.has(w));
-        const vb = new Set([...words(other.venueName)].filter((w) => !GENERIC_VENUE_WORDS.has(w)));
-        return km <= 5.0 && va.some((w) => vb.has(w));
-      });
+      const compatible = cluster.every((other) => clusterCompatible(ev, other));
       if (compatible) {
         cluster.push(ev);
-        cluster.sort((a, b) => a.id - b.id);
         placed = true;
         break;
       }
@@ -446,23 +643,47 @@ export function assignDedupeGroups(events: DedupeInput[]): Map<number, string> {
     if (!placed) clusters.push([ev]);
   }
 
+  const groupIds: string[] = [];
   for (const [key, clusters] of byKey) {
     for (const cluster of clusters) {
       cluster.sort((a, b) => a.id - b.id);
     }
     clusters.sort((a, b) => {
-      const minA = Math.min(...a.map((e) => e.id));
-      const minB = Math.min(...b.map((e) => e.id));
+      const minA = clusterMinId(a);
+      const minB = clusterMinId(b);
       return minA - minB;
     });
     for (const cluster of clusters) {
-      const minId = Math.min(...cluster.map((e) => e.id));
+      const minId = clusterMinId(cluster);
       const group = crypto.createHash('sha1').update(`${key}#${minId}`).digest('hex').slice(0, 16);
+      groupIds.push(group);
       for (const ev of cluster) result.set(ev.id, group);
     }
   }
-  mergeAcrossTitles(sorted, result);
-  mergeAcrossSpans(sorted, result);
+  groupIds.sort();
+  const groupIndex = new Map<string, number>();
+  for (let i = 0; i < groupIds.length; i++) groupIndex.set(groupIds[i], i);
+  for (const ev of sorted) ev.groupIdx = groupIndex.get(result.get(ev.id)!)!;
+  mergeAcrossTitles(sorted, result, groupIds);
   return result;
 }
 
+function clusterMinId(cluster: Prepared[]): number {
+  let min = cluster[0].id;
+  for (let i = 1; i < cluster.length; i++) {
+    if (cluster[i].id < min) min = cluster[i].id;
+  }
+  return min;
+}
+
+function clusterCompatible(ev: Prepared, other: Prepared): boolean {
+  if (sameUrl(ev, other)) return true;
+  if (ev.lat == null || ev.lng == null || other.lat == null || other.lng == null) return true;
+  const km = haversineKm(ev.lat, ev.lng, other.lat, other.lng);
+  if (km <= 1.5) return true;
+  if (km <= 5.0) {
+    if (ev.street && ev.street === other.street) return true;
+    return shareRawVenue(ev, other);
+  }
+  return false;
+}

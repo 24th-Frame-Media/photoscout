@@ -11,6 +11,8 @@
  * automotive, "racecourse" is not; a bare "race" proves nothing either way.
  */
 
+import { anyMentionIn, anyMentionText, compileTermSet, indexText, TextIndex } from './textMatch.js';
+
 /** Wording only used by horse, harness or greyhound racing. */
 const ANIMAL_RACING_TERMS = [
   'saddle', 'saddle race', 'saddle races', 'saddle meeting', 'saddle club',
@@ -44,20 +46,37 @@ const AUTOMOTIVE_ANCHORS = [
   'bathurst 1000', 'motocross', 'enduro', 'touring cars', 'smsp',
 ];
 
-/** Whole-word/phrase match, so "car" does not fire inside "racecourse". */
-function mentions(haystack: string, term: string): boolean {
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(haystack);
+const ANIMAL_RACING_MATCHERS = compileTermSet(ANIMAL_RACING_TERMS);
+const AUTOMOTIVE_ANCHOR_MATCHERS = compileTermSet(AUTOMOTIVE_ANCHORS);
+
+/** True when the indexed text names a horse, harness or greyhound meeting. */
+export function isAnimalRacingIn(index: TextIndex): boolean {
+  return anyMentionIn(index, ANIMAL_RACING_MATCHERS);
+}
+
+/** True when the indexed text carries a motor-vehicle or motor-racing anchor. */
+export function hasAutomotiveAnchorIn(index: TextIndex): boolean {
+  return anyMentionIn(index, AUTOMOTIVE_ANCHOR_MATCHERS);
+}
+
+/** True when a raw text string names a horse, harness or greyhound meeting. */
+export function isAnimalRacingText(text: string): boolean {
+  return anyMentionText(text, ANIMAL_RACING_MATCHERS);
+}
+
+/** True when a raw text string carries a motor-vehicle or motor-racing anchor. */
+export function hasAutomotiveAnchorText(text: string): boolean {
+  return anyMentionText(text, AUTOMOTIVE_ANCHOR_MATCHERS);
 }
 
 /** True when the text names a horse, harness or greyhound meeting. */
 export function isAnimalRacing(text: string): boolean {
-  return ANIMAL_RACING_TERMS.some((term) => mentions(text, term));
+  return isAnimalRacingIn(indexText(text));
 }
 
 /** True when the text carries a motor-vehicle or motor-racing anchor. */
 export function hasAutomotiveAnchor(text: string): boolean {
-  return AUTOMOTIVE_ANCHORS.some((term) => mentions(text, term));
+  return hasAutomotiveAnchorIn(indexText(text));
 }
 
 /**
@@ -66,6 +85,14 @@ export function hasAutomotiveAnchor(text: string): boolean {
  * "Bathurst Gold Crown harness" and "Towac Park Racecourse picnic races" pass;
  * "Bathurst 1000 race day" and "Sydney Dragway race day" do not.
  */
+export function isAnimalRaceMeetingIn(index: TextIndex): boolean {
+  return isAnimalRacingIn(index) && !hasAutomotiveAnchorIn(index);
+}
+
+export function isAnimalRaceMeetingText(text: string): boolean {
+  return isAnimalRacingText(text) && !hasAutomotiveAnchorText(text);
+}
+
 export function isAnimalRaceMeeting(text: string): boolean {
-  return isAnimalRacing(text) && !hasAutomotiveAnchor(text);
+  return isAnimalRaceMeetingText(text);
 }

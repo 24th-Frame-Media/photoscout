@@ -818,17 +818,46 @@ export function repairAddresses(): number {
   // field is short for; see regions.ts.
   const region = defaultRegionFrom(rows.map((r) => r.address).filter(Boolean));
   const update = db.prepare('UPDATE events SET venue_name = ?, address = ?, description = ? WHERE id = ?');
-  let changed = 0;
+  // Sources and merges repeat the same venue, address and blurb across
+  // thousands of rows; clean each distinct value once.
+  const venueCache = new Map<string, string>();
+  const addressCache = new Map<string, string>();
+  const descriptionCache = new Map<string, string>();
+  const changes: Array<{ id: number; venue: string; address: string; description: string }> = [];
   for (const row of rows) {
-    const venue = cleanAddress(row.venue_name ?? '', region);
-    const address = validateAddress(row.address, region);
-    const description = cleanDescription(row.description).slice(0, 4000);
+    const venueInput = row.venue_name ?? '';
+    let venue = venueCache.get(venueInput);
+    if (venue === undefined) {
+      venue = cleanAddress(venueInput, region);
+      venueCache.set(venueInput, venue);
+    }
+    const addressInput = row.address ?? '';
+    let address = addressCache.get(addressInput);
+    if (address === undefined) {
+      address = validateAddress(addressInput, region);
+      addressCache.set(addressInput, address);
+    }
+    const descriptionInput = row.description ?? '';
+    let description = descriptionCache.get(descriptionInput);
+    if (description === undefined) {
+      description = cleanDescription(descriptionInput).slice(0, 4000);
+      descriptionCache.set(descriptionInput, description);
+    }
     if (venue !== row.venue_name || address !== row.address || description !== row.description) {
-      update.run(venue, address, description, row.id);
-      changed++;
+      changes.push({ id: row.id, venue, address, description });
     }
   }
-  return changed;
+  if (changes.length === 0) return 0;
+  db.exec('SAVEPOINT repair_addresses');
+  try {
+    for (const change of changes) update.run(change.venue, change.address, change.description, change.id);
+    db.exec('RELEASE repair_addresses');
+  } catch (err) {
+    db.exec('ROLLBACK TO repair_addresses');
+    db.exec('RELEASE repair_addresses');
+    throw err;
+  }
+  return changes.length;
 }
 
 /**
@@ -966,15 +995,16 @@ function insertRawMany(
  *
  * Runs on every refresh rather than once at import: the classifier's keywords
  * get better over time, and rows filed under an older version would otherwise
- * keep their stale category forever. It is a pure string match over a few
- * hundred rows, so the cost is nil.
+ * keep their stale category forever. Archived rows are included because the
+ * archived history view shows their categories too; the matcher is compiled
+ * and token-indexed so the whole table stays linear and sub-second.
  */
 export function reclassifyAll(): number {
   const rows = db
     .prepare('SELECT id, title, description, category, venue_name FROM events')
     .all() as unknown as { id: number; title: string; description: string; category: string; venue_name: string | null }[];
   const update = db.prepare('UPDATE events SET category = ? WHERE id = ?');
-  let changed = 0;
+  const changes: Array<{ id: number; category: string }> = [];
   for (const row of rows) {
     // Keep a category a source already chose when it is one of ours: the
     // classifier gets it as a hint, and a generic "Event" verdict must not
@@ -983,12 +1013,22 @@ export function reclassifyAll(): number {
     const stored = row.category.trim();
     const hint = CATEGORY_TREE[stored] ? stored : '';
     const next = classifyEvent(row.title, row.description ?? '', hint, row.venue_name ?? '');
-    if (next !== row.category) {
-      update.run(next, row.id);
-      changed++;
-    }
+    if (next !== row.category) changes.push({ id: row.id, category: next });
   }
-  return changed;
+  if (changes.length === 0) return 0;
+  // A classifier update can rewrite most of the table at once; one transaction
+  // avoids a commit per row. A savepoint is safe even if a caller already has
+  // a transaction open.
+  db.exec('SAVEPOINT reclassify_all');
+  try {
+    for (const change of changes) update.run(change.category, change.id);
+    db.exec('RELEASE reclassify_all');
+  } catch (err) {
+    db.exec('ROLLBACK TO reclassify_all');
+    db.exec('RELEASE reclassify_all');
+    throw err;
+  }
+  return changes.length;
 }
 
 export function getStatuses(): SourceStatus[] {
